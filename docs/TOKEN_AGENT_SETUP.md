@@ -129,3 +129,15 @@ ARSHIN API
 ```cmd
 curl http://127.0.0.1:8003/token
 ```
+
+## Если токен не доходит до сервера
+
+Запустите на ПК диагностику:
+
+```cmd
+token-agent\diagnostics\diagnose.cmd
+```
+
+Она проверит агент, файл токена, лог, расширение, Synology Drive и сеть,
+а в конце покажет вероятные причины. Подробный runbook —
+`docs/TOKEN_AGENT_TROUBLESHOOTING.md`.

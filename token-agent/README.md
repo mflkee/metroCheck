@@ -122,6 +122,19 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8003/health' -Method GET
 python check_token_sync.py "\\server\share\tokens\jwt-arshin-token.json"
 ```
 
+## Диагностика одной командой
+
+Если токен не доходит до сервера, запустите на этом ПК:
+
+```powershell
+diagnostics\diagnose.cmd
+```
+
+Скрипт проверит `.env`, агент, файл токена, лог, расширение во всех
+профилях браузеров, Synology Drive и сеть. В конце будет раздел
+«ВЫВОДЫ» с вероятными причинами. Подробнее — `diagnostics\README.md`
+и `docs/TOKEN_AGENT_TROUBLESHOOTING.md`.
+
 ## Отладка
 
 ### Агент не запускается
