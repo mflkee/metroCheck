@@ -198,18 +198,38 @@ class ArshinService:
             "message": f"Загружено {fetched}/{total} записей за {year} год, сохранено {saved_for_month} за {month:02d}.{year}",
         }
 
-    async def fetch_lk_details(self, year: int, month: int) -> dict[str, Any]:
-        """Fetch LK details for all calibrations without them."""
+    async def fetch_lk_details(
+        self,
+        year: int,
+        month: int,
+        progress_callback: Callable[[int, int, int], Any] | None = None,
+        cancel_check: Callable[[], Any] | None = None,
+    ) -> dict[str, Any]:
+        """Fetch LK details for all calibrations without them.
+
+        ``progress_callback(done, total, updated)`` is called every few records
+        so the dashboard can show a live ``ЛК АРШИН X/Y`` counter.
+        ``cancel_check`` is awaited periodically to stop the loop when the job
+        is cancelled from the UI.
+        """
         async with self._fresh_session() as session:
             calibrations = await CalibrationRepository(session).get_without_lk_details(year, month)
 
+        total = len(calibrations)
         updated = 0
         errors = 0
-        for cal in calibrations:
-            if not cal.result_docnum:
-                continue
+
+        if progress_callback:
+            await progress_callback(0, total, 0)
+
+        for index, cal in enumerate(calibrations, 1):
+            if cancel_check and index % 25 == 0:
+                await cancel_check()
 
             try:
+                if not cal.result_docnum:
+                    continue
+
                 search_result = await self.client.get_lk_details_by_docnum(cal.result_docnum)
                 if not search_result:
                     continue
@@ -225,8 +245,11 @@ class ArshinService:
                     updated += 1
             except Exception:
                 errors += 1
+            finally:
+                if progress_callback and (index == total or index % 5 == 0):
+                    await progress_callback(index, total, updated)
 
-        return {"total": len(calibrations), "updated": updated, "errors": errors}
+        return {"total": total, "updated": updated, "errors": errors}
 
     async def fetch_lk_data2(self, year: int, month: int) -> dict[str, Any]:
         """Fetch extended LK data (data2) for all calibrations.

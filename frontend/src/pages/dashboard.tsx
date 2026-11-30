@@ -92,7 +92,9 @@ export function DashboardPage() {
                       {job.year}-{padMonth(job.month)}
                     </span>
                     <ToneBadge tone="amber">{job.job_type === "manual" ? "Ручн" : "Авто"}</ToneBadge>
-                    <span className="flex-1 truncate text-steel">{job.progress || "Ожидание..."}</span>
+                    <span className="flex-1 truncate text-steel" title={job.progress || "Ожидание..."}>
+                      {job.progress || "Ожидание..."}
+                    </span>
                     <ConfirmDialog
                       confirmLabel="Отменить"
                       description="Задача будет удалена из очереди."
@@ -137,7 +139,9 @@ export function DashboardPage() {
                       {job.year}-{padMonth(job.month)}
                     </span>
                     <ToneBadge tone={jobStatusTone(job.status)}>{job.status}</ToneBadge>
-                    <span className="flex-1 truncate text-steel">{job.progress || "—"}</span>
+                    <span className="flex-1 truncate text-steel" title={job.progress || "—"}>
+                      {job.progress || "—"}
+                    </span>
                     <span className="text-xs text-steel">{fmtDate(job.completed_at || job.started_at)}</span>
                     <ReportButton id={job.id} />
                     <SendReportButton job={job} />

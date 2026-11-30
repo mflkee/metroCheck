@@ -6,7 +6,6 @@ import json
 import logging
 import os
 import time
-from datetime import date
 from typing import Any
 
 import httpx
@@ -25,6 +24,7 @@ class ArshinClient:
         self.lk_base_url = "https://fgis.gost.ru/fundmetrology/cm/lk/api"
         self._token = settings.ARSHIN_BEARER_TOKEN
         self._token_expires: float = 0.0
+        self._token_file_mtime: float = 0.0
 
     @staticmethod
     def _jwt_expires_in(token: str, default: int = 3600) -> int:
@@ -47,6 +47,46 @@ class ArshinClient:
             return max(remaining, 0)
         except Exception:
             return default
+
+    def _reload_token_if_newer(self) -> bool:
+        """Pick up a token file written by the agent after the job started.
+
+        The SPA can refresh the ESIA token while a long LK phase is running.
+        In that case the token in memory is invalidated and ARSHIN starts
+        returning 403. Checking the file's mtime before each LK request lets
+        the client switch to the fresh token without restarting the job.
+        """
+        token_file = settings.TOKEN_FILE_PATH
+        if not token_file or not os.path.exists(token_file):
+            return False
+        try:
+            mtime = os.path.getmtime(token_file)
+            if mtime <= self._token_file_mtime:
+                return False
+
+            with open(token_file) as fh:
+                data = json.load(fh)
+
+            token = data.get("token")
+            if not token:
+                return False
+
+            expires_in = self._jwt_expires_in(token)
+            if expires_in <= 0:
+                return False
+
+            if token == self._token:
+                self._token_file_mtime = mtime
+                return False
+
+            self._token = token
+            self._token_expires = time.time() + expires_in
+            self._token_file_mtime = mtime
+            logger.info("Reloaded newer token from file, expires_in=%ds", expires_in)
+            return True
+        except Exception as exc:
+            logger.warning("Could not reload newer token from file: %s", exc)
+            return False
 
     @property
     def bearer_token(self) -> str | None:
@@ -78,7 +118,7 @@ class ArshinClient:
         while True:
             if os.path.exists(token_file):
                 try:
-                    with open(token_file, "r") as f:
+                    with open(token_file) as f:
                         data = json.load(f)
 
                     token = data.get("token")
@@ -92,6 +132,10 @@ class ArshinClient:
                     if token and (age < expires_in or expires_in > 0):
                         self._token = token
                         self._token_expires = time.time() + expires_in
+                        try:
+                            self._token_file_mtime = os.path.getmtime(token_file)
+                        except OSError:
+                            self._token_file_mtime = 0.0
 
                         # Archive file to avoid reusing
                         # Gracefully handle read-only filesystem (e.g. Docker :ro volume)
@@ -169,6 +213,10 @@ class ArshinClient:
             return int(data.get("result", {}).get("count", 0))
 
     async def _lk_request(self, url: str, params: dict | None = None) -> dict[str, Any] | None:
+        # The SPA may refresh the ESIA token while the LK phase is running.
+        # Pick up the fresh file before using the token in memory.
+        self._reload_token_if_newer()
+
         token = await self._ensure_token()
         if not token:
             logger.warning("[LK] No token available for request to %s", url)
@@ -196,6 +244,17 @@ class ArshinClient:
                 headers["Authorization"] = f"Bearer {token.removeprefix('Bearer ')}"
                 response = await client.get(url, params=params, headers=headers)
                 logger.info("[LK] Retry response %s status=%s", url, response.status_code)
+            elif response.status_code == 403:
+                # A refreshed SPA token invalidates the previous one; ARSHIN
+                # answers 403 (not 401). Force a file re-read and retry once.
+                logger.warning("[LK] 403 on %s, checking token file for a newer token", url)
+                self._token_file_mtime = 0.0
+                if self._reload_token_if_newer():
+                    token = self.bearer_token
+                    if token:
+                        headers["Authorization"] = f"Bearer {token.removeprefix('Bearer ')}"
+                        response = await client.get(url, params=params, headers=headers)
+                        logger.info("[LK] Retry after token reload %s status=%s", url, response.status_code)
             if response.status_code >= 400:
                 logger.error("[LK] Error %s status=%s body=%s", url, response.status_code, response.text[:200])
                 return None

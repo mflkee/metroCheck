@@ -52,9 +52,9 @@ async def token_status(
     _: dict = Depends(get_current_user),
 ) -> dict:
     """Check ARSHIN Bearer token availability."""
+    import json
     import os
     import time
-    import json
 
     token_file = settings.TOKEN_FILE_PATH
     used_file = token_file + ".used" if token_file else None
@@ -70,18 +70,14 @@ async def token_status(
             except Exception:
                 pass
 
-    client = ArshinClient()
-    token = client.bearer_token
-
     if data and data.get("updated_at"):
         age_seconds = int(time.time() - data["updated_at"])
         age_minutes = age_seconds // 60
-        if token:
+        expires_in = ArshinClient._jwt_expires_in(data.get("token", ""))
+        if expires_in > 0:
             return {"status": "ok", "age_seconds": age_seconds, "age_minutes": age_minutes}
         return {"status": "expired", "age_seconds": age_seconds, "age_minutes": age_minutes}
 
-    if token:
-        return {"status": "ok", "age_seconds": 0, "age_minutes": 0}
     return {"status": "expired", "age_seconds": None, "age_minutes": None}
 
 

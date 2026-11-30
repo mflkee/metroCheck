@@ -15,6 +15,27 @@ from app.core.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _jwt_expires_in(raw_token: str, default: int = 3600) -> int:
+    """Decode JWT payload and return remaining lifetime in seconds."""
+    try:
+        parts = raw_token.split(".")
+        if len(parts) < 2:
+            return default
+        payload = parts[1]
+        payload = payload.replace("-", "+").replace("_", "/")
+        padding = 4 - len(payload) % 4
+        if padding != 4:
+            payload += "=" * padding
+        decoded = json.loads(base64.b64decode(payload))
+        exp = decoded.get("exp")
+        if exp is None:
+            return default
+        remaining = int(exp - time.time())
+        return max(remaining, 0)
+    except Exception:
+        return default
+
+
 class HealthMonitor:
     """Monitors health of all external services."""
 
@@ -149,62 +170,59 @@ class HealthMonitor:
             }
 
     async def _check_arshin_token(self) -> None:
-        """Check ARSHIN Bearer token from file."""
+        """Check ARSHIN Bearer token from file.
+
+        The backend renames the token file to ``.used`` when it reads it.
+        After that the live token is in memory, but the file ``.json`` is gone;
+        without the fallback the dashboard would incorrectly show "waiting".
+        """
         token_path = settings.TOKEN_FILE_PATH
+        used_path = token_path + ".used" if token_path else ""
         try:
-            if not os.path.isfile(token_path):
-                self._status["arshin_token"] = {
-                    "status": "waiting",
-                    "note": "файл не найден",
-                    "expires_in": 0,
-                    "last_check": time.time(),
-                }
-                return
+            path = token_path
+            from_used = False
+            if not os.path.isfile(path):
+                if used_path and os.path.isfile(used_path):
+                    path = used_path
+                    from_used = True
+                else:
+                    self._status["arshin_token"] = {
+                        "status": "waiting",
+                        "note": "файл не найден",
+                        "expires_in": 0,
+                        "last_check": time.time(),
+                    }
+                    return
 
             def _read_token():
-                with open(token_path, "r") as f:
+                with open(path, "r") as f:
                     return json.load(f)
-
-            def _jwt_expires_in(raw: str, default: int = 3600) -> int:
-                try:
-                    parts = raw.split(".")
-                    if len(parts) < 2:
-                        return default
-                    payload = parts[1]
-                    # base64url → base64
-                    payload = payload.replace("-", "+").replace("_", "/")
-                    padding = 4 - len(payload) % 4
-                    if padding != 4:
-                        payload += "=" * padding
-                    decoded = json.loads(base64.b64decode(payload))
-                    exp = decoded.get("exp")
-                    if exp is None:
-                        return default
-                    remaining = int(exp - time.time())
-                    return max(remaining, 0)
-                except Exception:
-                    return default
 
             data = await asyncio.to_thread(_read_token)
             token = data.get("token")
             updated_at = data.get("updated_at", 0)
-            expires_in = _jwt_expires_in(token)
+            expires_in = _jwt_expires_in(token) if token else 0
             age = time.time() - updated_at
             age_min = int(age) // 60
 
             if token and expires_in > 0:
+                note = "файл прочитан backend, токен в работе" if from_used else ""
                 self._status["arshin_token"] = {
                     "status": "ok",
                     "age_seconds": int(age),
                     "age_minutes": age_min,
+                    "note": note,
                     "last_check": time.time(),
                 }
             else:
+                note = f"возраст токена {age_min} мин" if token else "токен отсутствует"
+                if from_used:
+                    note += " (.used)"
                 self._status["arshin_token"] = {
                     "status": "expired",
                     "age_seconds": int(age) if updated_at else None,
                     "age_minutes": age_min if updated_at else None,
-                    "note": f"возраст токена {age_min} мин" if token else "токен отсутствует",
+                    "note": note,
                     "last_check": time.time(),
                 }
         except Exception as e:
@@ -251,13 +269,49 @@ class HealthMonitor:
             }
 
     async def _check_token_agent(self) -> None:
-        """Check token file from agent."""
+        """Check token file from agent.
+
+        A fresh ``.used`` file means the backend already picked the token up;
+        that is a healthy state, not "waiting for a file".
+        """
         token_path = settings.TOKEN_FILE_PATH
+        used_path = token_path + ".used" if token_path else ""
         try:
             exists = await asyncio.to_thread(os.path.isfile, token_path)
+            if exists:
+                self._status["token_agent"] = {
+                    "status": "ok",
+                    "note": "файл синхронизирован",
+                    "last_check": time.time(),
+                }
+                return
+
+            if used_path and await asyncio.to_thread(os.path.isfile, used_path):
+                def _read_used():
+                    with open(used_path, "r") as f:
+                        return json.load(f)
+                try:
+                    data = await asyncio.to_thread(_read_used)
+                    expires_in = _jwt_expires_in(data.get("token", ""))
+                except Exception:
+                    expires_in = 0
+                if expires_in > 0:
+                    self._status["token_agent"] = {
+                        "status": "ok",
+                        "note": "файл прочитан backend, токен в работе",
+                        "last_check": time.time(),
+                    }
+                else:
+                    self._status["token_agent"] = {
+                        "status": "waiting",
+                        "note": "токен прочитан, ожидание нового файла",
+                        "last_check": time.time(),
+                    }
+                return
+
             self._status["token_agent"] = {
-                "status": "ok" if exists else "waiting",
-                "note": "файл синхронизирован" if exists else "ожидание файла",
+                "status": "waiting",
+                "note": "ожидание файла",
                 "last_check": time.time(),
             }
         except Exception as e:

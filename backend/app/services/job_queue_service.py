@@ -563,19 +563,41 @@ class JobQueueService:
             stats["wait_token"] = {"status": "completed", "waited": False}
 
         # ── Phase 6: LK API ───────────────────────────────────────────────
-        await self._set_phase(job, "lk_api", "Загрузка данных из ЛК АРШИН...", 60, stats)
+        await self._set_phase(job, "lk_api", "ЛК АРШИН: подготовка", 60, stats)
         await self._check_cancelled(job.id)
 
-        lk_result = await arshin_service.fetch_lk_details(job.year, job.month)
+        async def lk_progress(done: int, total: int, updated: int) -> None:
+            try:
+                percent = 60 + int(10 * done / total) if total else 60
+                percent = min(percent, 70)
+                await self._set_phase(
+                    job,
+                    "lk_api",
+                    f"ЛК АРШИН {done}/{total}",
+                    percent,
+                    stats,
+                )
+            except Exception as exc:
+                logger.warning("Failed to update LK progress: %s", exc)
+
+        async def lk_cancel_check() -> None:
+            await self._check_cancelled(job.id)
+
+        lk_result = await arshin_service.fetch_lk_details(
+            job.year,
+            job.month,
+            progress_callback=lk_progress,
+            cancel_check=lk_cancel_check,
+        )
         stats["lk_details"] = {
             "total": lk_result.get('total', 0),
             "updated": lk_result.get('updated', 0),
             "errors": lk_result.get('errors', 0),
             "status": "completed",
         }
-        await self._set_phase(job, "lk_api", f"ЛК детали: {lk_result['updated']} записей", 70, stats, processed_devices=total_devices // 3)
+        await self._set_phase(job, "lk_api", "ЛК АРШИН: готово", 70, stats, processed_devices=total_devices // 3)
 
-        await self._set_phase(job, "lk_api", "Загрузка расширенных данных...", 75, stats)
+        await self._set_phase(job, "lk_api", "ЛК АРШИН: доп. данные", 75, stats)
 
         data2_result = await arshin_service.fetch_lk_data2(job.year, job.month)
         stats["lk_data2"] = {
@@ -584,7 +606,7 @@ class JobQueueService:
             "errors": data2_result.get('errors', 0),
             "status": "completed",
         }
-        await self._set_phase(job, "lk_api", f"Расширенные данные: {data2_result['updated']} записей", 80, stats, processed_devices=total_devices * 2 // 3)
+        await self._set_phase(job, "lk_api", "ЛК АРШИН: готово", 80, stats, processed_devices=total_devices * 2 // 3)
 
         # ── Phase 7: Full Checks ──────────────────────────────────────────
         await self._set_phase(job, "full_check", "Полная проверка с данными ЛК...", 85, stats)
