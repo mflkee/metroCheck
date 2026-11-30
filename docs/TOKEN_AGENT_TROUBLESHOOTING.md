@@ -246,10 +246,14 @@ localStorage/sessionStorage. В текущей версии репозитори
 По версии расширения можно понять, какой `content.js` установлен:
 
 - **v1.0.0 «Minimal ARSHIN Token Relay»** — читает только
-  `localStorage['u'].token` (текущая версия репозитория);
+  `localStorage['u'].token` (старая версия репозитория);
 - **v1.1.0 «ARSHIN Token Relay»** — перебирает ключи `u`, `user`, `profile`,
   `auth`, `token`, `accessToken`, `arshin_token`, а также `sessionStorage`
-  (старый пакет июля 2026).
+  (старый пакет июля 2026);
+- **v1.2.0 «ARSHIN Token Relay (webRequest)»** — перехватывает заголовок
+  `Authorization: Bearer ...` у запросов к `fgis.gost.ru` через
+  `chrome.webRequest`, плюс резервный поиск JWT в `Cookie`. Это актуальная
+  версия: живой токен АРШИН больше не лежит в `localStorage`.
 
 Если диагностика показала, что ключа `u` нет:
 
@@ -276,6 +280,11 @@ for (const store of [localStorage, sessionStorage]) {
 
 В сообщение нам достаточно прислать **имена ключей** и первые 20–30 символов
 значения; полностью токен пересылать не нужно.
+
+Важно: в `sessionStorage.history` могут лежать JWT из URL редиректов после
+входа. Они обычно **уже просрочены** и для backend не подходят. Для ручной
+вставки нужен свежий токен из Network → Headers → Request Headers →
+`Authorization: Bearer ...`.
 
 До обновления использовать ручную вставку токена через popup.
 
