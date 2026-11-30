@@ -554,7 +554,11 @@ class JobQueueService:
         """Execute the LK-dependent pipeline phases (token wait, LK API, full checks)."""
         # ── Phase 5: Wait for token ───────────────────────────────────────
         await self._check_cancelled(job.id)
-        client = ArshinClient()
+        # Use the same client as ArshinService: the client that waits for the
+        # token must be the one that later makes LK requests. Otherwise the
+        # waiter consumes the token file, and the service client waits forever
+        # for another file (job stuck at "ЛК АРШИН 0/...") .
+        client = arshin_service.client
         if not client.bearer_token:
             await self._set_phase(job, "wait_token", "Ожидание токена ЛК АРШИН...", 55, stats)
             await self._wait_for_token(job, client)
