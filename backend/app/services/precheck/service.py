@@ -419,5 +419,14 @@ async def run_precheck(
             "errors": run.errors,
             "warnings": run.warnings,
         },
+        "reference": {
+            "requested": len(ots),
+            "loaded": len(types),
+            "missing": ref_stats.get("missing", 0),
+            "refreshed": ref_stats.get("refreshed", 0),
+            "not_found_ots": ref_stats.get("not_found_ots", []),
+            "error_ots": ref_stats.get("error_ots", []),
+            "skipped_missing": ref_stats.get("skipped_missing", []),
+        },
         "report_url": f"/api/v1/precheck/runs/{run.id}/report",
     }

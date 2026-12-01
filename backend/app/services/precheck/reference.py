@@ -56,8 +56,16 @@ class ArshinApi:
         return {}
 
     async def type_card(self, client: httpx.AsyncClient, ot: str) -> dict | None:
-        found = await self._get(client, "mit", {"number": ot, "rows": 3})
-        items = (found.get("result") or {}).get("items") or []
+        # The public API occasionally returns 200 with an empty result under
+        # load even though the type exists. Retry before declaring "not found".
+        items: list[dict] = []
+        for attempt in range(2):
+            found = await self._get(client, "mit", {"number": ot, "rows": 3})
+            items = (found.get("result") or {}).get("items") or []
+            if items:
+                break
+            if attempt == 0:
+                await asyncio.sleep(1.0)
         if not items:
             return None
         uuid = items[0].get("mit_uuid")

@@ -104,7 +104,12 @@ export function PrecheckPage() {
     setSyncing(true)
     try {
       const stats = await api.syncPrecheckReference(ots)
-      toast.success(`Обновлено: ${stats.saved ?? 0}, не найдено: ${stats.not_found ?? 0}`)
+      const notFound = (stats.not_found_ots as string[] | undefined) ?? []
+      const errors = (stats.error_ots as string[] | undefined) ?? []
+      let message = `Обновлено: ${stats.saved ?? 0}`
+      if (notFound.length) message += `, не найдено: ${notFound.join(", ")}`
+      if (errors.length) message += `, не загружено: ${errors.join(", ")}`
+      toast.success(message)
       setOts("")
       void loadHistory()
     } catch (error) {
@@ -375,6 +380,41 @@ export function PrecheckPage() {
               ))}
             </tbody>
           </table>
+
+          {result.reference && (
+            result.reference.not_found_ots.length > 0
+            || result.reference.error_ots.length > 0
+            || result.reference.skipped_missing.length > 0
+              ? (
+                <div className="mt-3 rounded-lg border border-[var(--warning)] p-3 text-sm">
+                  <p className="font-medium text-[var(--warning)]">Справочник типов СИ</p>
+                  <p className="mt-1 text-steel">
+                    Загружено {result.reference.loaded} из {result.reference.requested} типов
+                    {result.reference.refreshed > 0 ? `, догружено ${result.reference.refreshed}` : ""}.
+                  </p>
+                  {result.reference.not_found_ots.length > 0 && (
+                    <p className="mt-1 text-[var(--danger-text)]">
+                      Не найдено в АРШИН: {result.reference.not_found_ots.join(", ")}
+                    </p>
+                  )}
+                  {result.reference.error_ots.length > 0 && (
+                    <p className="mt-1 text-[var(--warning)]">
+                      Не удалось загрузить: {result.reference.error_ots.join(", ")}
+                    </p>
+                  )}
+                  {result.reference.skipped_missing.length > 0 && (
+                    <p className="mt-1 text-steel">
+                      Не проверялись (лимит): {result.reference.skipped_missing.join(", ")}
+                    </p>
+                  )}
+                </div>
+              )
+              : (
+                <p className="mt-3 text-sm text-[var(--success)]">
+                  Справочник: все {result.reference.loaded} типов загружены.
+                </p>
+              )
+          )}
 
           {result.skipped.length > 0 && (
             <div className="mt-3 rounded-lg border border-[var(--warning)] p-3 text-sm">

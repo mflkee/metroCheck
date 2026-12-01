@@ -181,7 +181,7 @@ class EmailService:
 
         month_name = self._month_name(month)
         queue_text = "\n".join(
-            f"  - {self._month_name(m):02d}.{y}" for y, m in queue_months
+            f"  - {self._month_name(m)} {y}" for y, m in queue_months
         ) if queue_months else "  (очередь пуста)"
 
         subject = f"Требуется обновление токена АРШИН — проверка остановлена на {month_name}.{year}"

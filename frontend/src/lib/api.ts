@@ -299,6 +299,15 @@ export interface PrecheckRunResult {
   files: PrecheckFileInfo[]
   skipped: string[]
   totals: { rows: number; errors: number; warnings: number }
+  reference?: {
+    requested: number
+    loaded: number
+    missing: number
+    refreshed: number
+    not_found_ots: string[]
+    error_ots: string[]
+    skipped_missing: string[]
+  }
   report_url: string
 }
 
@@ -352,7 +361,18 @@ export function getPrecheckReference(): Promise<PrecheckReference> {
   return api<PrecheckReference>("/v1/precheck/reference")
 }
 
-export function syncPrecheckReference(ots: string): Promise<Record<string, number>> {
+export interface PrecheckSyncStats {
+  status?: string
+  requested?: number
+  saved?: number
+  not_found?: number
+  errors?: number
+  not_found_ots?: string[]
+  error_ots?: string[]
+  requests?: number
+}
+
+export function syncPrecheckReference(ots: string): Promise<PrecheckSyncStats> {
   const form = new FormData()
   form.append("ots", ots)
   return fetch(BASE + "/v1/precheck/reference/sync", {
@@ -361,7 +381,7 @@ export function syncPrecheckReference(ots: string): Promise<Record<string, numbe
     body: form,
   }).then(async (res) => {
     if (!res.ok) throw new ApiError((await res.text()) || `HTTP ${res.status}`, res.status)
-    return (await res.json()) as Record<string, number>
+    return (await res.json()) as PrecheckSyncStats
   })
 }
 

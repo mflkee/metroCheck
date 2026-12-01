@@ -601,9 +601,28 @@ class JobQueueService:
         }
         await self._set_phase(job, "lk_api", "ЛК АРШИН: готово", 70, stats, processed_devices=total_devices // 3)
 
+        async def data2_progress(done: int, total: int, updated: int) -> None:
+            try:
+                percent = 75 + int(5 * done / total) if total else 75
+                percent = min(percent, 80)
+                await self._set_phase(
+                    job,
+                    "lk_api",
+                    f"ЛК АРШИН: доп. данные {done}/{total}",
+                    percent,
+                    stats,
+                )
+            except Exception as exc:
+                logger.warning("Failed to update LK data2 progress: %s", exc)
+
         await self._set_phase(job, "lk_api", "ЛК АРШИН: доп. данные", 75, stats)
 
-        data2_result = await arshin_service.fetch_lk_data2(job.year, job.month)
+        data2_result = await arshin_service.fetch_lk_data2(
+            job.year,
+            job.month,
+            progress_callback=data2_progress,
+            cancel_check=lk_cancel_check,
+        )
         stats["lk_data2"] = {
             "total": data2_result.get('total', 0),
             "updated": data2_result.get('updated', 0),

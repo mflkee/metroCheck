@@ -251,22 +251,37 @@ class ArshinService:
 
         return {"total": total, "updated": updated, "errors": errors}
 
-    async def fetch_lk_data2(self, year: int, month: int) -> dict[str, Any]:
+    async def fetch_lk_data2(
+        self,
+        year: int,
+        month: int,
+        progress_callback: Callable[[int, int, int], Any] | None = None,
+        cancel_check: Callable[[], Any] | None = None,
+    ) -> dict[str, Any]:
         """Fetch extended LK data (data2) for all calibrations.
 
         Deprecated: all data now fetched in fetch_lk_details.
-        Kept for pipeline compatibility.
+        Kept for pipeline compatibility. Progress is reported so the UI does
+        not look frozen during this second pass.
         """
         async with self._fresh_session() as session:
             calibrations = await CalibrationRepository(session).get_without_data2(year, month)
 
+        total = len(calibrations)
         updated = 0
         errors = 0
-        for cal in calibrations:
-            if not cal.result_docnum:
-                continue
+
+        if progress_callback:
+            await progress_callback(0, total, 0)
+
+        for index, cal in enumerate(calibrations, 1):
+            if cancel_check and index % 25 == 0:
+                await cancel_check()
 
             try:
+                if not cal.result_docnum:
+                    continue
+
                 search_result = await self.client.get_lk_details_by_docnum(cal.result_docnum)
                 if not search_result:
                     continue
@@ -282,5 +297,8 @@ class ArshinService:
                     updated += 1
             except Exception:
                 errors += 1
+            finally:
+                if progress_callback and (index == total or index % 5 == 0):
+                    await progress_callback(index, total, updated)
 
-        return {"total": len(calibrations), "updated": updated, "errors": errors}
+        return {"total": total, "updated": updated, "errors": errors}
