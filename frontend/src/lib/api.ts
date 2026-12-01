@@ -308,6 +308,11 @@ export interface PrecheckRunResult {
     error_ots: string[]
     skipped_missing: string[]
   }
+  calendar?: {
+    checked: boolean
+    nonworking_dates: number
+    failed_years: number[]
+  }
   report_url: string
 }
 

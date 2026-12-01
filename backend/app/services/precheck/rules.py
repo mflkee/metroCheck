@@ -59,6 +59,9 @@ class Context:
     # все записи АРШИН по прибору: (ОТ, нормализованный заводской №) -> записи
     arshin_records: dict[tuple[str, str], list[dict]] = field(default_factory=dict)
     conditions_by_date: dict[str, tuple[str, str, str]] = field(default_factory=dict)
+    # нерабочие дни по производственному календарю: iso-дата → описание
+    nonworking_days: dict[str, str] = field(default_factory=dict)
+    calendar_failed_years: set[int] = field(default_factory=set)
     profile: str = "mvp"
     # проверяли ли справочник онлайн и что именно не получилось загрузить
     online: bool = True
@@ -631,6 +634,30 @@ def rule_dates(r: dict, ctx: Context) -> list[Issue]:
     return out
 
 
+def rule_holiday(r: dict, ctx: Context) -> list[Issue]:
+    """Дата поверки / «действительно до» выпадает на выходной или праздник."""
+    out: list[Issue] = []
+    for key, column in (("vrf_date", "Дата поверки"), ("valid_date", "Действительно до")):
+        raw = r.get(key)
+        if not raw:
+            continue
+        try:
+            day = date.fromisoformat(str(raw)[:10])
+        except ValueError:
+            continue
+        kind = ctx.nonworking_days.get(day.isoformat())
+        if kind:
+            out.append(Issue(
+                r["row"],
+                column,
+                WARNING,
+                "выходной/праздник",
+                f"{column} {ru_date(day)} выпадает на {kind}.",
+                "проверьте дату: возможна поверка в выходной/праздник или опечатка",
+            ))
+    return out
+
+
 def rule_duplicates(r: dict, ctx: Context) -> list[Issue]:
     key = ((r.get("ot") or "").strip(),
            norm_number(r.get("mi_number") or r.get("inventory_number") or ""))
@@ -809,14 +836,14 @@ def rule_arshin_existing(r: dict, ctx: Context) -> list[Issue]:
 
 
 RULES = [rule_required, rule_ot, rule_mpi, rule_reverify, rule_method, rule_published,
-         rule_arshin_existing, rule_modification, rule_dates, rule_duplicates,
-         rule_dragfill, rule_conditions]
+         rule_arshin_existing, rule_modification, rule_dates, rule_holiday,
+         rule_duplicates, rule_dragfill, rule_conditions]
 
 PROFILES: dict[str, tuple] = {
     # Методика добавлена в базовый профиль: смена редакции в описании типа — тот самый
     # случай, когда старая методика уходит в АРШИН без предупреждения.
     "mvp": (rule_ot, rule_mpi, rule_method, rule_reverify, rule_published,
-            rule_arshin_existing),
+            rule_arshin_existing, rule_holiday),
     "full": tuple(RULES),
 }
 

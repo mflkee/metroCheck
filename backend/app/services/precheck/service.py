@@ -7,7 +7,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import select
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.calibration import Calibration
 from app.models.precheck import PrecheckRun
+from app.services.precheck import calendar as production_calendar
 from app.services.precheck import loader, rules
 from app.services.precheck.reference import ensure_types
 from app.services.precheck.report import build_report
@@ -333,6 +334,23 @@ async def run_precheck(
     )
 
     all_records = [r for f in parsed for r in f.records]
+
+    nonworking_days: dict[str, str] = {}
+    calendar_failed_years: set[int] = set()
+    if online:
+        check_dates: list[date] = []
+        for rec in all_records:
+            for key in ("vrf_date", "valid_date"):
+                raw = rec.get(key)
+                if not raw:
+                    continue
+                try:
+                    check_dates.append(date.fromisoformat(str(raw)[:10]))
+                except ValueError:
+                    continue
+        if check_dates:
+            nonworking_days, calendar_failed_years = await production_calendar.load_days(check_dates)
+
     previous, published = await _load_history(session, all_records)
     docnums = sorted({str(r.get("docnum") or "").strip() for r in all_records
                       if str(r.get("docnum") or "").strip()})
@@ -350,6 +368,8 @@ async def run_precheck(
         existing_records=existing_records,
         arshin_records=arshin_records,
         conditions_by_date=conditions,
+        nonworking_days=nonworking_days,
+        calendar_failed_years=calendar_failed_years,
         profile=profile,
         online=online,
         reference_failed=set(ref_stats.get("error_ots", []))
@@ -383,6 +403,17 @@ async def run_precheck(
             "warnings": sum(1 for i in issues if i.level == rules.WARNING),
         })
 
+    for year in sorted(calendar_failed_years):
+        all_issues.append(rules.Issue(
+            0,
+            "Дата поверки",
+            rules.WARNING,
+            "календарь",
+            f"Не удалось загрузить производственный календарь на {year} — "
+            f"проверка дат на выходные/праздники не выполнена.",
+            "проверьте доступ к isdayoff.ru и повторите проверку",
+        ))
+
     reference_note = ""
     if ref_stats.get("refreshed"):
         reference_note = (f"справочник обновлён из АРШИН: {ref_stats['refreshed']} тип(ов), "
@@ -396,13 +427,14 @@ async def run_precheck(
     with open(report_path, "wb") as fh:
         fh.write(report)
 
+    calendar_warnings = len(calendar_failed_years)
     run = PrecheckRun(
         user=user,
         profile=profile,
         files=file_rows,
         rows=sum(f["rows"] for f in file_rows),
         errors=sum(f["errors"] for f in file_rows),
-        warnings=sum(f["warnings"] for f in file_rows),
+        warnings=sum(f["warnings"] for f in file_rows) + calendar_warnings,
         report_path=report_path,
     )
     session.add(run)
@@ -427,6 +459,11 @@ async def run_precheck(
             "not_found_ots": ref_stats.get("not_found_ots", []),
             "error_ots": ref_stats.get("error_ots", []),
             "skipped_missing": ref_stats.get("skipped_missing", []),
+        },
+        "calendar": {
+            "checked": online,
+            "nonworking_dates": len(nonworking_days),
+            "failed_years": sorted(calendar_failed_years),
         },
         "report_url": f"/api/v1/precheck/runs/{run.id}/report",
     }

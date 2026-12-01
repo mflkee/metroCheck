@@ -55,3 +55,17 @@ def test_expired_type_manufactured_after_is_error() -> None:
     issues = _issues("2012")
     expired = [issue for issue in issues if issue.rule == "ОТ не действует"]
     assert expired and expired[0].level == rules.ERROR
+
+
+def test_holiday_warning_for_verification_date() -> None:
+    ctx = rules.Context(nonworking_days={"2026-01-01": "праздничный/нерабочий день"})
+    row = {"row": 1, "vrf_date": "2026-01-01", "valid_date": "2027-01-01"}
+    issues = rules.rule_holiday(row, ctx)
+    assert any(issue.rule == "выходной/праздник" and issue.column == "Дата поверки"
+               for issue in issues)
+
+
+def test_no_holiday_warning_for_working_day() -> None:
+    ctx = rules.Context(nonworking_days={})
+    row = {"row": 1, "vrf_date": "2026-01-02", "valid_date": "2027-01-02"}
+    assert not rules.rule_holiday(row, ctx)

@@ -416,6 +416,25 @@ export function PrecheckPage() {
               )
           )}
 
+          {result.calendar && (
+            <p
+              className={
+                "mt-3 text-sm " +
+                (result.calendar.failed_years.length ? "text-[var(--warning)]" : "text-steel")
+              }
+            >
+              Производственный календарь:{" "}
+              {result.calendar.checked ? "проверен" : "не проверялся"}
+              {result.calendar.nonworking_dates > 0
+                ? `, нерабочих дат — ${result.calendar.nonworking_dates}`
+                : ""}
+              {result.calendar.failed_years.length > 0
+                ? `; нет данных на ${result.calendar.failed_years.join(", ")}`
+                : ""}
+              .
+            </p>
+          )}
+
           {result.skipped.length > 0 && (
             <div className="mt-3 rounded-lg border border-[var(--warning)] p-3 text-sm">
               <p className="font-medium text-[var(--warning)]">Пропущенные файлы</p>
