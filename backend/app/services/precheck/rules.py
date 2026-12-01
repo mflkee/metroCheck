@@ -114,6 +114,68 @@ def rule_required(r: dict, ctx: Context) -> list[Issue]:
     return out
 
 
+def _parse_year_built(value: object) -> tuple[int, int | None, int | None] | None:
+    """Разобрать год/дату изготовления: «2010», «2010-05-12», «12.05.2010»."""
+    text = str(value or "").strip()
+    if not text:
+        return None
+    if text.endswith(".0") and text[:-2].isdigit():
+        text = text[:-2]
+
+    match = re.match(r"^(\d{4})[-./](\d{1,2})[-./](\d{1,2})", text)
+    if match:
+        return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+    match = re.match(r"^(\d{1,2})[./](\d{1,2})[./](\d{4})", text)
+    if match:
+        return int(match.group(3)), int(match.group(2)), int(match.group(1))
+
+    match = re.match(r"^(\d{4})(?:[-./](\d{1,2}))?", text)
+    if match:
+        month = int(match.group(2)) if match.group(2) else None
+        return int(match.group(1)), month, None
+
+    match = re.search(r"(\d{4})", text)
+    if match:
+        return int(match.group(1)), None, None
+    return None
+
+
+def _manufactured_before(year_built: object, valid_to: str) -> bool | None:
+    """True — СИ изготовлено до окончания действия типа; False — после.
+
+    None — год/дата не указаны, не разобраны или год совпадает с годом
+    окончания, а точной даты изготовления нет.
+    """
+    parts = _parse_year_built(year_built)
+    if not parts:
+        return None
+    year, month, day = parts
+    try:
+        expiry = date.fromisoformat(str(valid_to)[:10])
+    except ValueError:
+        return None
+
+    if year != expiry.year:
+        return year < expiry.year
+
+    if month and day:
+        try:
+            built = date(year, month, day)
+        except ValueError:
+            return None
+        return built <= expiry
+
+    if month:
+        if month != expiry.month:
+            return month < expiry.month
+        return None
+
+    # Только год и он совпадает с годом окончания — без точной даты
+    # нельзя утверждать, что прибор выпущен до окончания действия типа.
+    return None
+
+
 def rule_ot(r: dict, ctx: Context) -> list[Issue]:
     out: list[Issue] = []
     ot = (r.get("ot") or "").strip()
@@ -138,31 +200,83 @@ def rule_ot(r: dict, ctx: Context) -> list[Issue]:
                              f"Типа СИ {ot} нет в справочнике metroCheck.",
                              "обновите справочник по этому ОТ и проверьте снова"))
         return out
-    if card.get("title"):
-        out.append(Issue(r["row"], "ОТ", INFO, "ОТ распознан",
-                         f"Тип найден: {ot} — {card['title']}"
-                         + (f", обозн. {card['notation']}" if card.get("notation") else "")))
+
     valid_to = card.get("valid_to")
-    if valid_to and r.get("vrf_date") and valid_to < r["vrf_date"]:
-        successor = ctx.successors.get(ot)
-        policy = ctx.ot_expired
-        if successor and ctx.ot_expired_renewed:
-            policy = ctx.ot_expired_renewed
+    expired = bool(valid_to and r.get("vrf_date") and valid_to < r["vrf_date"])
+    manufactured_before = (
+        _manufactured_before(r.get("year_built"), valid_to)
+        if expired and valid_to else None
+    )
+
+    if card.get("title"):
+        note = (
+            f"Тип найден: {ot} — {card['title']}"
+            + (f", обозн. {card['notation']}" if card.get("notation") else "")
+        )
+        if expired and manufactured_before is True:
+            note += (
+                f". Тип истёк {ru_date(valid_to)}, но СИ изготовлено "
+                f"в {r.get('year_built')} — до окончания действия типа"
+            )
+        out.append(Issue(r["row"], "ОТ", INFO, "ОТ распознан", note))
+
+    if not expired or manufactured_before is True:
+        return out
+
+    successor = ctx.successors.get(ot)
+    policy = ctx.ot_expired
+    if successor and ctx.ot_expired_renewed:
+        policy = ctx.ot_expired_renewed
+
+    # Если изготовление точно позже окончания действия типа — это ошибка
+    # (по политике). Если год не указан или совпадает с годом окончания,
+    # доказать допустимость нельзя — предупреждаем, но не блокируем.
+    if manufactured_before is False:
         level = {"error": ERROR, "warning": WARNING}.get(policy)
-        if level:
-            if successor:
-                new_ot, new_valid = successor
-                tail = f" Вероятно, тип переутверждён: {new_ot}"
-                if new_valid:
-                    tail += f" (действует до {new_valid})."
-                hint = f"проверьте, не должен ли в строке стоять ОТ {new_ot}"
-            else:
-                tail = ""
-                hint = "уточните, не должен ли использоваться переутверждённый ОТ"
-            out.append(Issue(r["row"], "ОТ", level, "ОТ не действует",
-                             f"Срок утверждения типа {ot} истёк {valid_to}, "
-                             f"а поверка проведена {r['vrf_date']}.{tail}",
-                             hint))
+    else:
+        level = WARNING if policy != "ignore" else None
+    if not level:
+        return out
+
+    year_built = (r.get("year_built") or "").strip()
+    if manufactured_before is False:
+        reason = (
+            f"Срок утверждения типа {ot} истёк {ru_date(valid_to)}, "
+            f"а СИ изготовлено в {year_built} — после окончания действия типа. "
+            f"Поверка проведена {ru_date(r.get('vrf_date'))}."
+        )
+    elif not year_built:
+        reason = (
+            f"Срок утверждения типа {ot} истёк {ru_date(valid_to)}, "
+            f"а год изготовления СИ не указан — подтвердить, что СИ выпущено "
+            f"до окончания действия типа, нельзя. Поверка проведена "
+            f"{ru_date(r.get('vrf_date'))}."
+        )
+    elif manufactured_before is None:
+        reason = (
+            f"Срок утверждения типа {ot} истёк {ru_date(valid_to)}, "
+            f"год изготовления {year_built} совпадает с годом окончания "
+            f"или указан не полностью — подтвердить, что СИ выпущено до "
+            f"окончания действия типа, нельзя. Поверка проведена "
+            f"{ru_date(r.get('vrf_date'))}."
+        )
+    else:
+        reason = (
+            f"Срок утверждения типа {ot} истёк {ru_date(valid_to)}, "
+            f"а поверка проведена {ru_date(r.get('vrf_date'))}."
+        )
+
+    if successor:
+        new_ot, new_valid = successor
+        tail = f" Вероятно, тип переутверждён: {new_ot}"
+        if new_valid:
+            tail += f" (действует до {ru_date(new_valid)})."
+        hint = f"проверьте, не должен ли в строке стоять ОТ {new_ot}"
+    else:
+        tail = ""
+        hint = "уточните, не должен ли использоваться переутверждённый ОТ"
+
+    out.append(Issue(r["row"], "ОТ", level, "ОТ не действует", reason + tail, hint))
     return out
 
 
