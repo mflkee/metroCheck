@@ -110,10 +110,9 @@
 }
 
 /*
- * The app ships dark: the light theme was removed on the owner's decision (it never fitted the
- * product), so `:root` carries the neutral dark palette and every colour theme overrides the same
- * tokens under `:root[data-theme="…"]`. There is no `[data-theme="dark"]` block — an explicit `dark`
- * simply falls back to these values.
+ * `:root` carries the neutral dark palette (the default); the light theme and every colour theme
+ * override the same tokens under `:root[data-theme="…"]`. There is no `[data-theme="dark"]` block —
+ * an explicit `dark` simply falls back to these values.
  */
 :root {
   font-family: var(--font-sans);
@@ -196,6 +195,57 @@
   --tone-child-bg: color-mix(in srgb, var(--panel-hover) 72%, var(--panel-bg));
   --tone-grandchild-bg: color-mix(in srgb, var(--input-bg) 76%, var(--panel-hover));
   color-scheme: dark;
+  background: var(--bg-layer-1);
+  color: var(--text-primary);
+}
+
+/*
+ * The light theme is a real palette, not an inverted dark one: text, borders, accents and the
+ * status colours were picked against a white panel and checked for WCAG AA as text. The shadows
+ * stay soft (a black drop shadow at 10%) so cards do not turn into black frames.
+ */
+:root[data-theme="light"] {
+  --bg-layer-1: oklch(0.985 0 0);
+  --bg-layer-2: oklch(0.955 0 0);
+  --bg-glow: transparent;
+  --text-primary: oklch(0.205 0 0);
+  --text-muted: oklch(0.46 0 0);
+  --placeholder-color: color-mix(in oklab, var(--text-muted) 58%, transparent);
+  --border-color: oklch(0.88 0 0);
+  --border-strong: oklch(0.82 0 0);
+  --panel-bg: oklch(1 0 0);
+  --panel-ghost: color-mix(in oklab, var(--panel-bg) 92%, transparent);
+  --panel-hover: oklch(0.94 0 0);
+  --accent: oklch(0.53 0.16 255);
+  --accent-soft: color-mix(in oklab, var(--accent) 14%, transparent);
+  --success: oklch(0.5 0.14 150);
+  --danger: oklch(0.55 0.19 25);
+  --warning: oklch(0.52 0.12 70);
+  --info: oklch(0.5 0.15 255);
+  --danger-text: var(--danger);
+  --mention: var(--info);
+  --chart-work: oklch(0.52 0.16 255);
+  --chart-repair: oklch(0.62 0.14 70);
+  --chart-verification: oklch(0.56 0.11 190);
+  --chart-both: oklch(0.55 0.18 305);
+  --chart-archived: color-mix(in oklab, var(--text-muted) 72%, var(--panel-bg));
+  --status-in-work: var(--text-primary);
+  --status-verification: var(--info);
+  --status-repair: var(--warning);
+  --status-repaired: var(--success);
+  --status-not-repairable: var(--danger-text);
+  --status-archived: var(--text-muted);
+  --chart-repaired: oklch(0.55 0.14 145);
+  --chart-not-repairable: oklch(0.58 0.18 25);
+  --timeline-progress: var(--info);
+  --timeline-current-outline: var(--panel-bg);
+  --button-primary-bg: oklch(0.24 0 0);
+  --button-primary-text: oklch(0.99 0 0);
+  --input-bg: oklch(1 0 0);
+  --switch-track: color-mix(in oklab, var(--text-muted) 45%, transparent);
+  --switch-thumb: oklch(1 0 0);
+  --panel-shadow-value: 0 1px 2px 0 oklch(0 0 0 / 10%);
+  color-scheme: light;
   background: var(--bg-layer-1);
   color: var(--text-primary);
 }
@@ -2002,8 +2052,12 @@ textarea.form-input {
   background-color: var(--button-primary-bg) !important;
 }
 
+/*
+ * `text-white` sits on a photo scrim or a destructive button, never on a panel: it must stay
+ * white in every theme.
+ */
 .text-white {
-  color: var(--button-primary-text) !important;
+  color: oklch(1 0 0) !important;
 }
 
 .border-signal-info {

@@ -2,6 +2,7 @@ import { useSyncExternalStore } from "react"
 
 export type ThemeName =
   | "dark"
+  | "light"
   | "tokyonight"
   | "catppuccin"
   | "kanagawa"
@@ -23,11 +24,12 @@ export const THEME_STORAGE_KEY = "metro.theme"
  */
 const LEGACY_STORAGE_KEYS = ["metrolog.theme", "metroGen.theme", "metroCheck.theme"]
 
-/** The catalogue is dark-only and curated: there is no light theme. */
+/** The catalogue is curated: dark is the default, light is the working alternative. */
 export const DEFAULT_THEME: ThemeName = "dark"
 
 export const themeOptions: ThemeOption[] = [
   { value: "dark", label: "Темная" },
+  { value: "light", label: "Светлая" },
   { value: "tokyonight", label: "Tokyo Night" },
   { value: "catppuccin", label: "Catppuccin" },
   { value: "kanagawa", label: "Kanagawa" },
@@ -56,7 +58,7 @@ export function coerceThemePreference(value: string | null | undefined): ThemeNa
     return DEFAULT_THEME
   }
 
-  if (value === "light" || value === "gray" || value === "flexoki" || value === "moonfly") {
+  if (value === "gray" || value === "flexoki" || value === "moonfly") {
     return DEFAULT_THEME
   }
 
@@ -89,8 +91,8 @@ export function applyTheme(theme: ThemeName): void {
   }
 
   document.documentElement.dataset.theme = theme
-  // Every theme in the catalogue is dark, so form controls are always the dark set.
-  document.documentElement.style.colorScheme = "dark"
+  // The form controls follow the theme in use; the light theme is the only light palette.
+  document.documentElement.style.colorScheme = theme === "light" ? "light" : "dark"
 }
 
 export function initializeTheme(): ThemeName {
