@@ -157,7 +157,9 @@ def test_rule_ot_expired_renewed_has_own_level():
     }
     ctx = Context(types=types, successors=build_successors(types),
                   ot_expired="warning", ot_expired_renewed="error", profile="mvp")
-    issues = rule_ot({"row": 2, "ot": "10135-00", "vrf_date": "2026-06-01"}, ctx)
+    issues = rule_ot({
+        "row": 2, "ot": "10135-00", "vrf_date": "2026-06-01", "year_built": "2026",
+    }, ctx)
     expired = [i for i in issues if i.rule == "ОТ не действует"]
     assert expired and expired[0].level == ERROR
 

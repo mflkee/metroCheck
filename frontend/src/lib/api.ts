@@ -19,6 +19,7 @@ export interface SystemHealth {
 export interface HealthResponse {
   status?: string
   systems?: Record<string, SystemHealth>
+  warnings?: string[]
 }
 
 export interface PhaseStats {

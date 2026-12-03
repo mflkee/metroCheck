@@ -58,7 +58,7 @@ const HEALTH_LABELS: Record<string, string> = {
 
 const HEALTH_TONES: Record<string, Tone> = {
   ok: "green",
-  expired: "red",
+  expired: "amber",
   error: "red",
   unreachable: "red",
   waiting: "amber",

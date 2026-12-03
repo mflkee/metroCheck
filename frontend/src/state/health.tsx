@@ -5,10 +5,16 @@ import { useAuth } from "@/state/auth"
 interface HealthValue {
   data: HealthResponse | null
   problemCount: number
+  warningCount: number
   fetchedAt: number
 }
 
-const HealthContext = createContext<HealthValue>({ data: null, problemCount: 0, fetchedAt: 0 })
+const HealthContext = createContext<HealthValue>({
+  data: null,
+  problemCount: 0,
+  warningCount: 0,
+  fetchedAt: 0,
+})
 
 export function HealthProvider({ children }: { children: ReactNode }) {
   const { authed } = useAuth()
@@ -40,11 +46,21 @@ export function HealthProvider({ children }: { children: ReactNode }) {
   const problemCount = useMemo(() => {
     const systems = data?.systems ?? {}
     return Object.values(systems).filter(
-      (entry) => entry?.status === "error" || entry?.status === "expired",
+      (entry) => entry?.status === "error" || entry?.status === "unreachable",
     ).length
   }, [data])
 
-  const value = useMemo(() => ({ data, problemCount, fetchedAt }), [data, problemCount, fetchedAt])
+  const warningCount = useMemo(() => {
+    const systems = data?.systems ?? {}
+    return Object.values(systems).filter(
+      (entry) => entry?.status === "expired" || entry?.status === "waiting",
+    ).length
+  }, [data])
+
+  const value = useMemo(
+    () => ({ data, problemCount, warningCount, fetchedAt }),
+    [data, problemCount, warningCount, fetchedAt],
+  )
 
   return <HealthContext.Provider value={value}>{children}</HealthContext.Provider>
 }

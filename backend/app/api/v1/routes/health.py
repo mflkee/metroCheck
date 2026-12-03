@@ -13,17 +13,21 @@ async def health_check():
     monitor = get_health_monitor()
     health = await monitor.check_all()
     
-    # Overall status
-    all_ok = all(
-        v.get("status") in ["ok", "not_configured"]
-        for v in health.values()
-        if isinstance(v, dict)
-    )
-    
+    # Overall status: expired/waiting token is a warning, not a failure.
+    fatal = [
+        key for key, value in health.items()
+        if isinstance(value, dict) and value.get("status") in ("error", "unreachable")
+    ]
+    warnings = [
+        key for key, value in health.items()
+        if isinstance(value, dict) and value.get("status") in ("expired", "waiting")
+    ]
+
     return {
-        "status": "ok" if all_ok else "degraded",
+        "status": "degraded" if fatal else "ok",
         "service": "metroCheck-backend",
         "systems": health,
+        "warnings": warnings,
     }
 
 
