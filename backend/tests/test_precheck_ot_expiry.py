@@ -69,3 +69,32 @@ def test_no_holiday_warning_for_working_day() -> None:
     ctx = rules.Context(nonworking_days={})
     row = {"row": 1, "vrf_date": "2026-01-02", "valid_date": "2027-01-02"}
     assert not rules.rule_holiday(row, ctx)
+
+
+def test_means_presence_is_visible_without_gso() -> None:
+    ctx = rules.Context(types={})
+    row = {"row": 1, "ot": "00000-00", "mis": "манометр", "etalons_gso": ""}
+    issues = rules.rule_means(row, ctx)
+    assert any("ГСО: нет" in issue.message for issue in issues)
+    assert not any(issue.level == rules.WARNING for issue in issues)
+
+
+def test_gas_type_without_gso_is_warning() -> None:
+    ctx = rules.Context(types={"00000-00": {"title": "Газоанализаторы"}})
+    row = {"row": 1, "ot": "00000-00", "mis": "манометр", "etalons_gso": ""}
+    issues = rules.rule_means(row, ctx)
+    assert any(issue.rule == "средства поверки"
+               and issue.level == rules.WARNING
+               and "ГСО" in issue.message
+               for issue in issues)
+
+
+def test_no_means_at_all_is_required_error() -> None:
+    row = {
+        "row": 1, "ot": "00000-00", "etalons": "", "mis": "", "etalons_gso": "",
+        "owner": "x", "sign_cipher": "x", "doc_title": "x",
+        "vrf_date": "2026-01-01", "vrf_type": "первичная",
+        "mi_number": "1", "temperature": "20", "pressure": "100", "humidity": "50",
+    }
+    issues = rules.rule_required(row, rules.Context())
+    assert any("эталоны, СИ или ГСО" in issue.message for issue in issues)

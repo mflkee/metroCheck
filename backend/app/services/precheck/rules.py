@@ -23,6 +23,32 @@ from app.services.precheck.common import (
 
 ERROR, WARNING, INFO = "ошибка", "предупреждение", "инфо"
 
+# Колонки, в которых может быть эталон (шаблон МКАИР и книга контрагента)
+ETALON_FIELDS = ("etalons", "etalons_order", "etalons_noorder", "etalons_gpe")
+
+
+def _has_etalons(r: dict) -> bool:
+    return any(not empty(r.get(key)) for key in ETALON_FIELDS)
+
+
+def _has_gso(r: dict) -> bool:
+    return not empty(r.get("etalons_gso"))
+
+
+def _has_si(r: dict) -> bool:
+    return not empty(r.get("mis"))
+
+
+def _is_gas_type(r: dict, card: dict | None = None) -> bool:
+    """Эвристика «газовое СИ»: тип, модификация, методика."""
+    parts = (
+        (card or {}).get("title"), (card or {}).get("notation"),
+        r.get("mitype_title"), r.get("modification"), r.get("doc_title"),
+    )
+    text = " ".join(str(part or "") for part in parts).lower()
+    return any(word in text for word in ("газ", "газоанализ", "газосигнализатор",
+                                         "хроматограф"))
+
 
 def ru_date(value: object) -> str:
     """ISO-дата → ДД.ММ.ГГГГ для сообщений."""
@@ -104,10 +130,10 @@ def rule_required(r: dict, ctx: Context) -> list[Issue]:
         out.append(Issue(r["row"], "Заводской/Инвентарный номер", ERROR, "обязательное поле",
                          "Нет ни заводского, ни инвентарного номера.",
                          "нужен хотя бы один из них, иначе прибор не идентифицировать"))
-    if empty(r.get("etalons")) and empty(r.get("mis")):
+    if not (_has_etalons(r) or _has_si(r) or _has_gso(r)):
         out.append(Issue(r["row"], "Средства поверки", ERROR, "обязательное поле",
-                         "Не указаны средства поверки: эталоны или СИ, применяемые при поверке.",
-                         "без них запись не пройдёт импорт"))
+                         "Не указаны средства поверки: эталоны, СИ или ГСО.",
+                         "заполните хотя бы одну из колонок: эталоны, СИ, ГСО"))
     for key, col in (("temperature", "Температура"), ("pressure", "Давление"),
                      ("humidity", "Влажность")):
         if empty(r.get(key)):
@@ -177,6 +203,35 @@ def _manufactured_before(year_built: object, valid_to: str) -> bool | None:
     # Только год и он совпадает с годом окончания — без точной даты
     # нельзя утверждать, что прибор выпущен до окончания действия типа.
     return None
+
+
+def rule_means(r: dict, ctx: Context) -> list[Issue]:
+    """Наличие эталонов, СИ и ГСО в соответствующих колонках."""
+    etalons = _has_etalons(r)
+    si = _has_si(r)
+    gso = _has_gso(r)
+    out = [Issue(
+        r["row"],
+        "Средства поверки",
+        INFO,
+        "средства поверки",
+        f"Эталоны: {'да' if etalons else 'нет'}; "
+        f"СИ: {'да' if si else 'нет'}; "
+        f"ГСО: {'да' if gso else 'нет'}.",
+        "справочно: какие средства поверки указаны в строке",
+    )]
+
+    card = ctx.types.get((r.get("ot") or "").strip()) or {}
+    if _is_gas_type(r, card) and not gso:
+        out.append(Issue(
+            r["row"],
+            "ГСО",
+            WARNING,
+            "средства поверки",
+            "Для газового СИ не указаны ГСО (стандартные образцы).",
+            "проверьте, должны ли применяться ГСО; заполните колонку «ГСО»",
+        ))
+    return out
 
 
 def rule_ot(r: dict, ctx: Context) -> list[Issue]:
@@ -835,14 +890,14 @@ def rule_arshin_existing(r: dict, ctx: Context) -> list[Issue]:
     return []
 
 
-RULES = [rule_required, rule_ot, rule_mpi, rule_reverify, rule_method, rule_published,
-         rule_arshin_existing, rule_modification, rule_dates, rule_holiday,
-         rule_duplicates, rule_dragfill, rule_conditions]
+RULES = [rule_required, rule_means, rule_ot, rule_mpi, rule_reverify, rule_method,
+         rule_published, rule_arshin_existing, rule_modification, rule_dates,
+         rule_holiday, rule_duplicates, rule_dragfill, rule_conditions]
 
 PROFILES: dict[str, tuple] = {
     # Методика добавлена в базовый профиль: смена редакции в описании типа — тот самый
     # случай, когда старая методика уходит в АРШИН без предупреждения.
-    "mvp": (rule_ot, rule_mpi, rule_method, rule_reverify, rule_published,
+    "mvp": (rule_means, rule_ot, rule_mpi, rule_method, rule_reverify, rule_published,
             rule_arshin_existing, rule_holiday),
     "full": tuple(RULES),
 }
