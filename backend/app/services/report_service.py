@@ -410,7 +410,9 @@ class ReportService:
             if date_status == "red":
                 pair_errors += 1
 
-            if cal and cal.verifier and proto.verifier:
+            # Поверитель есть только в ЛК АРШИН — без ЛК его не сверяем
+            # (иначе в сводке появляются ошибки, которых нет в сравнении).
+            if use_lk and cal and cal.verifier and proto.verifier:
                 norm_proto = normalize_verifier(proto.verifier)
                 norm_cal = normalize_verifier(cal.verifier)
                 if norm_proto != norm_cal:
