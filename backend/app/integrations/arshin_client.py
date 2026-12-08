@@ -193,7 +193,7 @@ class ArshinClient:
             response.raise_for_status()
             return response.json()
 
-    @retry(stop=stop_after_attempt(1), wait=wait_exponential(multiplier=1, min=2, max=10))
+    @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=2, max=10))
     async def get_calibration_count(
         self,
         org_title: str,

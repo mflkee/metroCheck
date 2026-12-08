@@ -236,6 +236,11 @@ class ProtocolExtractionService:
         if match:
             candidates.append(match.group(1).strip())
 
+        # Pattern C2: "ТП типа: ТХА" — форма МПИ-4 без слова «наименование».
+        match = re.search(r'\n\s*([А-ЯЁA-Z]{2,8})\s+типа:\s*([^\n\r]{1,60})', text)
+        if match:
+            candidates.append(f"{match.group(1)} типа: {match.group(2).strip()}")
+
         # Pattern D: explicit labels
         for pattern in [
             r'Наименование\s+средства\s+измерений[:\s]+([^\n\r]{2,100})',
@@ -280,6 +285,10 @@ class ProtocolExtractionService:
 
         scored = []
         for raw in candidates:
+            # «ТП типа: ТХА» — готовое название, не отрезаем тип как модель.
+            if re.match(r'^[А-ЯЁA-Z]{2,8}\s+типа:', raw):
+                scored.append((_score_candidate(raw), raw.strip()))
+                continue
             name = raw
             name = re.sub(r'^средств[ао]\s+измерений[:\s]*', '', name, flags=re.IGNORECASE)
             name = re.sub(r'^прибора\s+', '', name, flags=re.IGNORECASE)
@@ -369,6 +378,12 @@ class ProtocolExtractionService:
 
     def _extract_device_type(self, text: str) -> str | None:
         """Extract device type/modification."""
+        # Форма МПИ-4: «ТП типа: ТХА» — тип записан отдельной строкой,
+        # без слова «Наименование». Иначе regex цепляет шапку таблицы.
+        match = re.search(r'\n\s*[А-ЯЁA-Z]{2,8}\s+типа:\s*([^\n\r]{1,40})', text)
+        if match:
+            return match.group(1).strip()
+
         # Pattern A: type on the line AFTER a "наименование, тип, модификация:" block
         match = re.search(
             r'Наименование[,\s]+тип[^:\n]*:\s*[^\n\r]+\n\s*([^\n\r]{2,60})',
@@ -460,6 +475,26 @@ class ProtocolExtractionService:
             ]
             serial = self._match_first(text, patterns)
 
+        if not serial:
+            # Табличная форма без слова «Заводской номер» (протоколы на ТП,
+            # форма МПИ-4): номер стоит во втором столбце таблицы.
+            #   ТП   Номер  Класс  Владелец ...
+            #   ТХА  6686   2      ООО "РИ-ИНВЕСТ"
+            table_header = re.search(
+                r'^[^\n]*\bНомер\b[^\n]*\bКласс\b[^\n]*\bВладелец\b[^\n]*$',
+                text,
+                re.MULTILINE,
+            )
+            if table_header:
+                start = table_header.end()
+                for line in text[start:start + 400].split('\n')[1:5]:
+                    row = re.match(r'^\s*[^\s]+\s+([^\s]+)\s+\d+\s+', line)
+                    if row:
+                        candidate = row.group(1).strip(" ,;.-")
+                        if re.search(r'\d', candidate):
+                            serial = candidate
+                        break
+
         if serial:
             # Clean up artifacts
             serial = re.sub(r'^\(номера\):\s*', '', serial)
@@ -494,17 +529,25 @@ class ProtocolExtractionService:
         # Fallback: extract from file name (имя файла обычно содержит полный номер,
         # в т.ч. составной: «№ S V-K7B65110», «№ 828-1 828»).
         if not serial and file_name:
-            match = re.search(r'№\s*([^()\n]+?)\s*(?:\(|\.pdf|$)', file_name, re.IGNORECASE)
+            base = re.sub(r'\.pdf$', '', file_name, flags=re.IGNORECASE).strip()
+            # Дата в начале имени файла — это не заводской номер
+            # («2026.04.23 - 6686 (МПИ-4).pdf» → «6686»).
+            base = re.sub(
+                r'^\s*\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}\s*[-–—№]?\s*', '', base
+            )
+            base = re.sub(
+                r'^\s*\d{1,2}[.\-/]\d{1,2}[.\-/]\d{4}\s*[-–—№]?\s*', '', base
+            )
+            # Хвостовое уточнение в скобках — не часть номера.
+            base = re.sub(r'\s*\([^)]*\)\s*$', '', base)
+            match = re.search(r'№\s*([^()\n]+?)\s*(?:\(|\.pdf|$)', base, re.IGNORECASE)
             if match:
                 serial = match.group(1).strip()
             else:
-                match = re.search(
-                    r'([A-Za-zА-Яа-яЁё0-9][A-Za-zА-Яа-яЁё0-9\-/ ]*?)\s*(?:\([^)]*\))?\.pdf',
-                    file_name,
-                    re.IGNORECASE,
-                )
-                if match:
-                    serial = match.group(1).strip()
+                candidate = base.strip(" -–—")
+                # Мусорные имена без цифр («protocol.pdf») номером не считаем.
+                if re.search(r'\d', candidate):
+                    serial = candidate
 
         if serial:
             serial = re.sub(r'\s+', ' ', serial).strip(" ,;.-")
@@ -703,6 +746,17 @@ class ProtocolExtractionService:
             month = self._month_from_word(month_ru)
             if month:
                 return f"{year}-{month}-{day.zfill(2)}"
+
+        # Header fallback: "№ 04/2067/26 от 23.04.2026" — в некоторых формах
+        # (например, протоколы на ТП по МПИ-4) отдельной строки «Дата поверки» нет.
+        match = re.search(
+            r'№\s*[\d/]+[\s\S]{0,120}?\bот\s+'
+            r'(\d{1,2})[.\-/](\d{1,2})[.\-/](\d{4})',
+            text[:800],
+        )
+        if match:
+            day, month, year = match.groups()
+            return f"{year}-{month.zfill(2)}-{day.zfill(2)}"
 
         # Fallback: "от 11.01.2024г." - but only in the last 1000 chars
         last_part = text[-1000:]

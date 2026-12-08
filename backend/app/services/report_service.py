@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+from collections import defaultdict
 from typing import Any
 
 from openpyxl import Workbook
@@ -337,13 +338,20 @@ class ReportService:
             cal_list = cal_by_serial.get(serial, [])
             if not cal_list and norm_serial:
                 cal_list = cal_by_norm_serial.get(norm_serial, [])
+            if not cal_list and norm_serial:
+                for norm_cal_serial, items in cal_by_norm_serial.items():
+                    if self._serials_equivalent(norm_serial, norm_cal_serial):
+                        cal_list = items
+                        break
             return cal_list
 
-        # Match protocols to calibrations, tracking which calibrations are consumed
+        # Match protocols to calibrations, tracking which calibrations are consumed.
+        # Дубли одного номера протокола сравниваем один раз — выбираем лучшую запись.
+        protocols_for_match, _ = self._dedupe_protocols(protocols, _find_cal_list)
         consumed_cal_ids: set[str] = set()
         matched_protocols: list = []
         extra_protocols: list = []
-        for proto in protocols:
+        for proto in protocols_for_match:
             serial = (proto.serial_number or "").strip()
             norm_serial = self._normalize_serial(serial)
             cal_list = _find_cal_list(proto)
@@ -451,7 +459,7 @@ class ReportService:
         for _cal in missing_cals:
             per_owner["Владелец не определён"]["missing"] += 1
 
-        # Protocol number uniqueness
+        # Protocol number uniqueness (computed over all files, not the deduped list)
         proto_by_number: dict[str, list] = defaultdict(list)
         for proto in protocols:
             num = (proto.protocol_number or "").strip()
@@ -782,6 +790,61 @@ class ReportService:
         self._auto_fit_columns(ws)
         self._finalize_sheet(ws, tab_color="ED7D31", freeze="A2")
 
+    def _dedupe_protocols(self, protocols, find_cal_list=None) -> tuple[list, dict]:
+        """Схлопнуть дубли одного номера протокола до одной записи.
+
+        Один и тот же протокол может быть загружен несколькими файлами (в том
+        числе с «округлённым» содержимым или чужим текстом внутри). Дубли
+        нельзя сравнивать с АРШИН как самостоятельные протоколы: получаются
+        ложные «НЕТ В АРШИН» и расхождения. Для отчёта оставляем запись,
+        которая лучше сходится с АРШИН, затем самую заполненную, затем самую
+        позднюю загруженную.
+        """
+        groups: dict[str, list] = defaultdict(list)
+        order: list[str] = []
+        for proto in protocols:
+            number = (proto.protocol_number or "").strip()
+            key = number or f"__noid_{getattr(proto, 'id', id(proto))}"
+            if key not in groups:
+                order.append(key)
+            groups[key].append(proto)
+
+        deduped: list = []
+        duplicates: dict[str, list] = {}
+        for key in order:
+            items = groups[key]
+            if key.startswith("__noid_"):
+                deduped.extend(items)
+                continue
+            if len(items) > 1:
+                duplicates[key] = items
+            deduped.append(max(items, key=lambda p: self._protocol_quality(p, find_cal_list)))
+        return deduped, duplicates
+
+    @staticmethod
+    def _protocol_quality(proto, find_cal_list=None) -> tuple:
+        """Приоритет записи протокола при выборе из дублей номера."""
+        matched = 0
+        if find_cal_list is not None:
+            try:
+                matched = 1 if find_cal_list(proto) else 0
+            except Exception:
+                matched = 0
+        filled = sum(
+            1
+            for field in (
+                "serial_number",
+                "mit_number",
+                "verification_date",
+                "owner",
+                "device_name",
+                "verifier",
+            )
+            if getattr(proto, field, None)
+        )
+        file_id = getattr(getattr(proto, "protocol_file", None), "id", 0) or 0
+        return (matched, filled, file_id, getattr(proto, "id", 0) or 0)
+
     def _fill_comparison_sheet(self, ws, calibrations, protocols, use_lk: bool = True) -> None:
         from collections import defaultdict
         # Build calibrations lookup by (serial, mit_number) pair and by serial
@@ -811,10 +874,18 @@ class ReportService:
             cal_list = cal_by_serial.get(serial, [])
             if not cal_list and norm_serial:
                 cal_list = cal_by_norm_serial.get(norm_serial, [])
+            if not cal_list and norm_serial:
+                for norm_cal_serial, items in cal_by_norm_serial.items():
+                    if self._serials_equivalent(norm_serial, norm_cal_serial):
+                        cal_list = items
+                        break
             return cal_list
 
         # Track calibrations consumed during first pass (by VRI ID)
         consumed_cal_ids: set[str] = set()
+
+        # Дубли номера протокола не проверяем повторно — оставляем лучшую запись.
+        protocols, duplicate_numbers = self._dedupe_protocols(protocols, _find_cal_list)
 
         compare_headers = ["Статус", "Расхождения"]
         public_headers = ["№", "VRI ID", "№ОТ", "Наименование", "Обозначение", "Мод.", "Зав№",
@@ -985,6 +1056,15 @@ class ReportService:
             errors: list[str] = []
             warnings: list[str] = []
             notes: list[str] = []
+
+            dup_items = duplicate_numbers.get((proto.protocol_number or "").strip())
+            if dup_items:
+                dup_files = ", ".join(
+                    p.protocol_file.file_name
+                    for p in dup_items
+                    if getattr(p, "protocol_file", None)
+                )
+                notes.append(f"Дубль номера (файлов {len(dup_items)}): {dup_files}")
 
             if not cal_list:
                 errors.append("НЕТ В АРШИН")
@@ -1164,6 +1244,22 @@ class ReportService:
         if tokens:
             return tokens[-1].strip()
         return ""
+
+    @staticmethod
+    def _serials_equivalent(a: str, b: str) -> bool:
+        """Равенство нормализованных серийников с учётом потери точности.
+
+        Длинный числовой номер, сохранённый как число (Excel/PDF), обрезается
+        до 15 значащих цифр: 48773181144257828 → 48773181144257800. Поэтому
+        для 16+ значных числовых номеров сравниваем первые 15 цифр.
+        """
+        if not a or not b:
+            return False
+        if a == b or a in b or b in a:
+            return True
+        if a.isdigit() and b.isdigit() and len(a) >= 16 and len(b) >= 16:
+            return a[:15] == b[:15]
+        return False
 
     def _serials_differ(self, a: str, b: str) -> bool:
         """True, если заводские номера действительно разные.
