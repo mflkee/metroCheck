@@ -92,6 +92,23 @@ def test_dedupe_prefers_latest_when_both_match():
     assert deduped == [new]
 
 
+def test_dedupe_prefers_file_whose_name_matches_serial():
+    """Перепутанный файл (номер в имени ≠ номер в протоколе) проигрывает даже если загружен позже."""
+    svc = ReportService(None)
+    good = make_proto(
+        2, "02/833/26", "ER210205234", file_id=2,
+        file_name="2026.02.16 - ER210205234 (МПИ 3).pdf",
+    )
+    wrong = make_proto(
+        3, "02/833/26", "ER210171448", file_id=3,
+        file_name="2026.02.16 - ER210205234 (МПИ 3).pdf",
+    )
+
+    deduped, _ = svc._dedupe_protocols([good, wrong], lambda _p: [object()])
+
+    assert deduped == [good]
+
+
 def test_dedupe_keeps_protocols_without_number():
     svc = ReportService(None)
     first = make_proto(1, "", "A1")

@@ -824,8 +824,7 @@ class ReportService:
             deduped.append(max(items, key=lambda p: self._protocol_quality(p, find_cal_list)))
         return deduped, duplicates
 
-    @staticmethod
-    def _protocol_quality(proto, find_cal_list=None) -> tuple:
+    def _protocol_quality(self, proto, find_cal_list=None) -> tuple:
         """Приоритет записи протокола при выборе из дублей номера."""
         matched = 0
         if find_cal_list is not None:
@@ -833,6 +832,15 @@ class ReportService:
                 matched = 1 if find_cal_list(proto) else 0
             except Exception:
                 matched = 0
+        # Заводской номер в протоколе должен совпадать с номером в имени файла:
+        # так отсеивается перепутанный/чужой файл.
+        filename_match = 0
+        serial = (getattr(proto, "serial_number", "") or "").strip()
+        file_name = getattr(getattr(proto, "protocol_file", None), "file_name", "") or ""
+        if serial and file_name:
+            file_serial = self._extract_serial_from_filename(file_name)
+            if file_serial and not self._serials_differ(file_serial, serial):
+                filename_match = 1
         filled = sum(
             1
             for field in (
@@ -846,7 +854,7 @@ class ReportService:
             if getattr(proto, field, None)
         )
         file_id = getattr(getattr(proto, "protocol_file", None), "id", 0) or 0
-        return (matched, filled, file_id, getattr(proto, "id", 0) or 0)
+        return (matched, filename_match, filled, file_id, getattr(proto, "id", 0) or 0)
 
     def _fill_comparison_sheet(self, ws, calibrations, protocols, use_lk: bool = True) -> None:
         from collections import defaultdict
