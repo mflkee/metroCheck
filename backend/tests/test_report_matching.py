@@ -133,6 +133,22 @@ def test_serials_equivalent_does_not_match_different_numbers():
     )
 
 
+def test_serials_equivalent_does_not_match_same_prefix_real_numbers():
+    """Два реальных номера с одинаковым началом, но разными последними цифрами."""
+    assert not ReportService._serials_equivalent(
+        "48773181144257801", "48773181144257828"
+    )
+    assert not ReportService._serials_equivalent(
+        "1234567890123456", "1234567890123457"
+    )
+
+
+def test_serials_equivalent_requires_same_length():
+    assert not ReportService._serials_equivalent(
+        "48773181144257800", "487731811442578280"
+    )
+
+
 def test_combine_name_type_does_not_duplicate_type():
     assert (
         ReportService._combine_name_type("ТП типа: ТХА", "ТХА")

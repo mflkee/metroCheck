@@ -1270,8 +1270,14 @@ class ReportService:
             return False
         if a == b or a in b or b in a:
             return True
-        if a.isdigit() and b.isdigit() and len(a) >= 16 and len(b) >= 16:
-            return a[:15] == b[:15]
+        # Округление до 15 значащих цифр: только та же длина и «хвост из нулей»
+        # в потерянных разрядах. Иначе два реальных номера с одинаковым началом
+        # (…57801 и …57828) считались бы одним и тем же прибором.
+        if a.isdigit() and b.isdigit() and len(a) == len(b) and len(a) >= 16:
+            lost = len(a) - 15
+            return a[:15] == b[:15] and (
+                a.endswith("0" * lost) or b.endswith("0" * lost)
+            )
         return False
 
     def _serials_differ(self, a: str, b: str) -> bool:
