@@ -152,6 +152,9 @@ class ReportService:
             return type_
         if type_.startswith(name):
             return type_
+        # Тип уже входит в название («ТП типа: ТХА» + «ТХА») — не дублируем.
+        if type_.lower() in name.lower():
+            return name
         return f"{name} {type_}"
 
     @staticmethod

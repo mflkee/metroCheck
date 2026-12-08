@@ -116,6 +116,13 @@ def test_serials_equivalent_does_not_match_different_numbers():
     )
 
 
+def test_combine_name_type_does_not_duplicate_type():
+    assert (
+        ReportService._combine_name_type("ТП типа: ТХА", "ТХА")
+        == "ТП типа: ТХА"
+    )
+
+
 def test_comparison_hides_duplicate_and_matches_rounded_serial():
     """В отчёте остаётся одна строка на номер протокола, и она зелёная."""
     from openpyxl import Workbook
