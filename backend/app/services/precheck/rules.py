@@ -122,6 +122,10 @@ def rule_required(r: dict, ctx: Context) -> list[Issue]:
          "поле signCipher обязательно для XML"),
         ("doc_title", "Методика поверки", "Не указана методика поверки.",
          "поле docTitle обязательно для XML"),
+        ("verifier", "Поверитель",
+         "Не указан поверитель (ФИО).",
+         "поле metrologist: без него в АРШИН не попадёт ФИО поверителя, "
+         "а выгрузка для ФСА останется без поверителя"),
     ]
     for key, col, message, hint in checks:
         if empty(r.get(key)):
