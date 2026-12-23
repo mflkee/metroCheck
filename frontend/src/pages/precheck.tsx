@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { Download, FileCheck2, Loader2, RefreshCw, Trash2, Upload } from "lucide-react"
+import { Download, FileCheck2, Loader2, RefreshCw, Search, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/ui/page-header"
 import { EmptyState } from "@/components/ui/empty-state"
-import { HelpLink } from "@/components/layout/help-link"
+import { AppDialog } from "@/components/ui/app-dialog"
 import { TONE_TEXT, ToneBadge, type Tone } from "@/components/tone-badge"
 import { Select, type SelectOption } from "@/components/ui/select"
 import {
@@ -19,6 +19,32 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`
   return `${(bytes / 1024 / 1024).toFixed(1)} МБ`
+}
+
+const MONTH_NAMES = [
+  "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+  "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+]
+
+const PAGE_SIZE = 10
+
+function monthLabel(month: string): string {
+  const [year, number] = month.split("-")
+  const name = MONTH_NAMES[Number(number) - 1]
+  return name ? `${name} ${year}` : month
+}
+
+function ruDate(value?: string | null): string {
+  if (!value) return "—"
+  const [year, month, day] = value.slice(0, 10).split("-")
+  return year && month && day ? `${day}.${month}.${year}` : value
+}
+
+function periodLabel(from?: string | null, to?: string | null): string {
+  if (from && to) return `с ${ruDate(from)} до ${ruDate(to)}`
+  if (from) return `с ${ruDate(from)}`
+  if (to) return `до ${ruDate(to)}`
+  return ""
 }
 
 const LEVEL_LABEL: Record<string, string> = {
@@ -160,12 +186,19 @@ export function PrecheckPage() {
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<api.PrecheckRunResult | null>(null)
   const [runs, setRuns] = useState<api.PrecheckRunItem[]>([])
+  const [runsTotal, setRunsTotal] = useState(0)
   const [users, setUsers] = useState<api.PrecheckRunUser[]>([])
+  const [months, setMonths] = useState<api.PrecheckRunMonth[]>([])
   const [userFilter, setUserFilter] = useState("__all__")
+  const [monthFilter, setMonthFilter] = useState("__all__")
+  const [historyPage, setHistoryPage] = useState(0)
   const [reference, setReference] = useState<api.PrecheckReference | null>(null)
   const [ots, setOts] = useState("")
   const [syncing, setSyncing] = useState(false)
   const [syncingMods, setSyncingMods] = useState(false)
+  const [lookupLoading, setLookupLoading] = useState(false)
+  const [typeCards, setTypeCards] = useState<api.PrecheckTypeCard[]>([])
+  const [lookupOpen, setLookupOpen] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [rejected, setRejected] = useState<string[]>([])
   const [detail, setDetail] = useState<api.PrecheckRunDetail | null>(null)
@@ -175,23 +208,51 @@ export function PrecheckPage() {
 
   const loadHistory = useCallback(async () => {
     try {
-      const filter = userFilter === "__all__" ? null : userFilter
-      const [items, ref, userStats] = await Promise.all([
-        api.getPrecheckRuns(50, filter),
+      const user = userFilter === "__all__" ? null : userFilter
+      const month = monthFilter === "__all__" ? null : monthFilter
+      const [page, ref, userStats, monthStats] = await Promise.all([
+        api.getPrecheckRuns({
+          limit: PAGE_SIZE,
+          offset: historyPage * PAGE_SIZE,
+          user,
+          month,
+        }),
         api.getPrecheckReference(),
         api.getPrecheckRunUsers(),
+        api.getPrecheckRunMonths(user),
       ])
-      setRuns(items)
+      if (month && !monthStats.some((item) => item.month === month)) {
+        setMonthFilter("__all__")
+        return
+      }
+      setRuns(page.items)
+      setRunsTotal(page.total)
       setReference(ref)
       setUsers(userStats)
+      setMonths(monthStats)
     } catch {
       // история не критична для работы страницы
     }
-  }, [userFilter])
+  }, [userFilter, monthFilter, historyPage])
 
   useEffect(() => {
     void loadHistory()
   }, [loadHistory])
+
+  function changeUserFilter(value: string) {
+    setUserFilter(value)
+    setHistoryPage(0)
+  }
+
+  function changeMonthFilter(value: string) {
+    setMonthFilter(value)
+    setHistoryPage(0)
+  }
+
+  function reloadHistory() {
+    if (historyPage === 0) void loadHistory()
+    else setHistoryPage(0)
+  }
 
   function addFiles(list: FileList | null) {
     if (!list) return
@@ -232,7 +293,7 @@ export function PrecheckPage() {
             ? `Предупреждений: ${data.totals.warnings}`
             : "Замечаний нет, пачка прошла проверку",
       )
-      void loadHistory()
+      reloadHistory()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Проверка не удалась")
     } finally {
@@ -275,12 +336,29 @@ export function PrecheckPage() {
       if (notFound.length) message += `, не найдено: ${notFound.join(", ")}`
       if (errors.length) message += `, не загружено: ${errors.join(", ")}`
       toast.success(message)
-      setOts("")
       void loadHistory()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось обновить справочник")
     } finally {
       setSyncing(false)
+    }
+  }
+
+  async function lookupTypes() {
+    if (!ots.trim()) {
+      toast.error("Укажите хотя бы один номер ОТ")
+      return
+    }
+    setLookupLoading(true)
+    try {
+      const cards = await api.lookupPrecheckTypes(ots)
+      setTypeCards(cards)
+      setLookupOpen(true)
+      void loadHistory()
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Не удалось получить данные из АРШИН")
+    } finally {
+      setLookupLoading(false)
     }
   }
 
@@ -296,7 +374,6 @@ export function PrecheckPage() {
           (noSpec ? `, без описания ${noSpec}` : "") +
           (errors ? `, ошибок ${errors}` : ""),
       )
-      setOts("")
       void loadHistory()
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Не удалось обновить модификации")
@@ -316,10 +393,22 @@ export function PrecheckPage() {
     })),
   ]
 
+  const monthOptions: SelectOption[] = [
+    {
+      value: "__all__",
+      label: `Все месяцы (${months.reduce((sum, item) => sum + item.count, 0)})`,
+    },
+    ...months.map((item) => ({
+      value: item.month,
+      label: `${monthLabel(item.month)} (${item.count})`,
+    })),
+  ]
+
+  const pagesTotal = Math.max(1, Math.ceil(runsTotal / PAGE_SIZE))
+
   return (
     <div className="space-y-6">
       <PageHeader
-        action={<HelpLink />}
         title="Перед АРШИНом"
         description="Проверка готовой пачки Excel или XML перед загрузкой в АРШИН. Выполняется всегда по полному набору правил, справочник типов СИ догружается из АРШИН автоматически."
       />
@@ -467,40 +556,76 @@ export function PrecheckPage() {
           </p>
           <p className="mt-2 text-xs text-steel">
             Типы СИ, МПИ, методики и описания типов догружаются из АРШИН автоматически при
-            каждой проверке. Ниже ручное обновление нужно только в редких случаях.
+            каждой проверке. Посмотреть карточку типа можно здесь, не запуская проверку.
           </p>
-          <details className="mt-3 rounded-lg border border-line p-3 text-sm">
-            <summary className="cursor-pointer font-medium text-ink">
-              Обновить справочник вручную
-            </summary>
-            <p className="mt-2 text-xs text-steel">
-              Впишите номера ОТ через запятую или с новой строки.
-            </p>
+
+          <div className="mt-3 space-y-2">
+            <label className="block text-xs font-medium text-steel" htmlFor="precheck-ots">
+              Номера ОТ: один или несколько, через запятую или с новой строки
+            </label>
             <textarea
-              className="form-input mt-2 h-24 w-full"
+              className="form-input h-20 w-full"
+              id="precheck-ots"
               placeholder="32854-13, 10135-15…"
               value={ots}
               onChange={(event) => setOts(event.target.value)}
             />
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                className="btn-secondary btn-sm"
-                disabled={syncing}
-                type="button"
-                onClick={syncReference}
-              >
-                <RefreshCw className={(syncing ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
-                Обновить справочник
-              </button>
-              <button
-                className="btn-secondary btn-sm"
-                disabled={syncingMods}
-                type="button"
-                onClick={syncMods}
-              >
-                <RefreshCw className={(syncingMods ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
-                Обновить модификации
-              </button>
+            <button
+              className="btn-primary btn-sm"
+              disabled={lookupLoading}
+              type="button"
+              onClick={() => void lookupTypes()}
+            >
+              {lookupLoading ? (
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+              ) : (
+                <Search className="mr-2 h-4 w-4" />
+              )}
+              Показать из АРШИН
+            </button>
+          </div>
+
+          <details className="mt-3 rounded-lg border border-line p-3 text-sm">
+            <summary className="cursor-pointer font-medium text-ink">
+              Когда нужно ручное обновление справочника
+            </summary>
+            <div className="mt-3 space-y-4 text-xs leading-relaxed text-steel">
+              <div className="space-y-1.5">
+                <p>
+                  <b className="text-ink">Обновить справочник</b> — заново скачать из АРШИН
+                  карточки типов по указанным выше ОТ: наименование, срок действия, МПИ и
+                  методики. Нужно, если проверка пишет «не удалось загрузить тип СИ» или
+                  «тип не найден», либо если вы хотите принудительно обновить данные по типу
+                  (например, в АРШИН изменился МПИ или методика). Список ОТ обязателен.
+                </p>
+                <button
+                  className="btn-secondary btn-sm"
+                  disabled={syncing}
+                  type="button"
+                  onClick={() => void syncReference()}
+                >
+                  <RefreshCw className={(syncing ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
+                  Обновить справочник
+                </button>
+              </div>
+              <div className="space-y-1.5 border-t border-line pt-3">
+                <p>
+                  <b className="text-ink">Обновить модификации</b> — скачать PDF описаний
+                  типов и заново собрать список модификаций. Публичный API АРШИН
+                  модификации не отдаёт, поэтому они берутся из описания типа. Нужно, если
+                  проверка пишет «модификации нет в перечне типа», хотя прибор точно есть.
+                  Без списка ОТ возьмёт до 50 типов из справочника.
+                </p>
+                <button
+                  className="btn-secondary btn-sm"
+                  disabled={syncingMods}
+                  type="button"
+                  onClick={() => void syncMods()}
+                >
+                  <RefreshCw className={(syncingMods ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
+                  Обновить модификации
+                </button>
+              </div>
             </div>
           </details>
         </section>
@@ -609,94 +734,147 @@ export function PrecheckPage() {
               нашли. Откройте «Подробнее», чтобы посмотреть замечания.
             </p>
           </div>
-          <Select
-            ariaLabel="Фильтр по пользователю"
-            className="w-72"
-            compact
-            options={userOptions}
-            value={userFilter}
-            onChange={setUserFilter}
-          />
+          <div className="flex flex-wrap gap-2">
+            <Select
+              ariaLabel="Фильтр по пользователю"
+              className="w-64"
+              compact
+              options={userOptions}
+              value={userFilter}
+              onChange={changeUserFilter}
+            />
+            <Select
+              ariaLabel="Фильтр по месяцу"
+              className="w-56"
+              compact
+              options={monthOptions}
+              value={monthFilter}
+              onChange={changeMonthFilter}
+            />
+          </div>
         </div>
 
         {runs.length === 0 ? (
           <EmptyState
-            description="Загрузите пачку выше и нажмите «Проверить пачку»."
+            description={
+              userFilter !== "__all__" || monthFilter !== "__all__"
+                ? "За выбранный месяц и пользователя проверок нет. Сбросьте фильтр или выберите другой месяц."
+                : "Загрузите пачку выше и нажмите «Проверить пачку»."
+            }
             icon={<FileCheck2 className="size-7" />}
-            title="Проверок ещё не было"
+            title={
+              userFilter !== "__all__" || monthFilter !== "__all__"
+                ? "Проверок не найдено"
+                : "Проверок ещё не было"
+            }
           />
         ) : (
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-left text-steel">
-                <tr>
-                  <th className="py-1">Когда</th>
-                  <th className="py-1">Кто</th>
-                  <th className="py-1">Файлы</th>
-                  <th className="py-1 text-right">Записей</th>
-                  <th className="py-1 text-right">Ошибок</th>
-                  <th className="py-1 text-right">Предупр.</th>
-                  <th className="py-1" />
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr className="border-t border-line" key={run.id}>
-                    <td className="py-1 whitespace-nowrap text-ink">{run.created_at}</td>
-                    <td className="py-1 text-steel">{run.user ?? "—"}</td>
-                    <td className="max-w-[320px] py-1 text-steel">
-                      {run.files && run.files.length > 0 ? (
-                        <span
-                          className="block truncate"
-                          title={run.files.map((file) => file.name).join("\n")}
-                        >
-                          {run.files[0].name}
-                          {run.files.length > 1 ? ` +${run.files.length - 1}` : ""}
-                        </span>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="py-1 text-right">{run.rows}</td>
-                    <td className={"py-1 text-right " + (run.errors ? TONE_TEXT.red : "text-steel")}>
-                      {run.errors}
-                    </td>
-                    <td
-                      className={"py-1 text-right " + (run.warnings ? TONE_TEXT.amber : "text-steel")}
-                    >
-                      {run.warnings}
-                    </td>
-                    <td className="py-1">
-                      <div className="flex justify-end gap-1">
-                        <button
-                          className="btn-secondary btn-sm"
-                          disabled={detailLoadingId === run.id}
-                          type="button"
-                          onClick={() => void openRun(run.id)}
-                        >
-                          {detailLoadingId === run.id ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : (
-                            "Подробнее"
-                          )}
-                        </button>
-                        {run.report_available && (
-                          <button
-                            aria-label="Скачать отчёт"
-                            className="btn-secondary btn-sm"
-                            type="button"
-                            onClick={() => void download(run.id)}
-                          >
-                            <Download className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
+          <>
+            <div className="mt-3 overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-steel">
+                  <tr>
+                    <th className="py-1">Когда</th>
+                    <th className="py-1">Кто</th>
+                    <th className="py-1">Файлы</th>
+                    <th className="py-1 text-right">Записей</th>
+                    <th className="py-1 text-right">Ошибок</th>
+                    <th className="py-1 text-right">Предупр.</th>
+                    <th className="py-1" />
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {runs.map((run) => (
+                    <tr className="border-t border-line" key={run.id}>
+                      <td className="py-1 whitespace-nowrap text-ink">{run.created_at}</td>
+                      <td className="py-1 text-steel">{run.user ?? "—"}</td>
+                      <td className="max-w-[320px] py-1 text-steel">
+                        {run.files && run.files.length > 0 ? (
+                          <span
+                            className="block truncate"
+                            title={run.files.map((file) => file.name).join("\n")}
+                          >
+                            {run.files[0].name}
+                            {run.files.length > 1 ? ` +${run.files.length - 1}` : ""}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td className="py-1 text-right">{run.rows}</td>
+                      <td
+                        className={
+                          "py-1 text-right " + (run.errors ? TONE_TEXT.red : "text-steel")
+                        }
+                      >
+                        {run.errors}
+                      </td>
+                      <td
+                        className={
+                          "py-1 text-right " + (run.warnings ? TONE_TEXT.amber : "text-steel")
+                        }
+                      >
+                        {run.warnings}
+                      </td>
+                      <td className="py-1">
+                        <div className="flex justify-end gap-1">
+                          <button
+                            className="btn-secondary btn-sm"
+                            disabled={detailLoadingId === run.id}
+                            type="button"
+                            onClick={() => void openRun(run.id)}
+                          >
+                            {detailLoadingId === run.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              "Подробнее"
+                            )}
+                          </button>
+                          {run.report_available && (
+                            <button
+                              aria-label="Скачать отчёт"
+                              className="btn-secondary btn-sm"
+                              type="button"
+                              onClick={() => void download(run.id)}
+                            >
+                              <Download className="h-4 w-4" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-xs text-steel">
+              <span>
+                Показано {historyPage * PAGE_SIZE + 1}–{historyPage * PAGE_SIZE + runs.length} из{" "}
+                {runsTotal}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  className="btn-secondary btn-sm"
+                  disabled={historyPage === 0}
+                  type="button"
+                  onClick={() => setHistoryPage((current) => Math.max(0, current - 1))}
+                >
+                  Предыдущая
+                </button>
+                <span>
+                  Страница {historyPage + 1} из {pagesTotal}
+                </span>
+                <button
+                  className="btn-secondary btn-sm"
+                  disabled={historyPage + 1 >= pagesTotal}
+                  type="button"
+                  onClick={() => setHistoryPage((current) => current + 1)}
+                >
+                  Следующая
+                </button>
+              </div>
+            </div>
+          </>
         )}
       </section>
 
@@ -756,6 +934,155 @@ export function PrecheckPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <AppDialog
+        description={`Запрошено номеров ОТ: ${typeCards.length}. Данные загружены из публичного API АРШИН, карточки сохранены в справочнике.`}
+        open={lookupOpen}
+        size="xl"
+        title="Карточки типов СИ из АРШИН"
+        onClose={() => setLookupOpen(false)}
+      >
+        <div className="space-y-4">
+          {typeCards.map((card) => (
+            <section className="tone-child rounded-2xl border border-line p-4" key={card.ot}>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold text-ink">
+                    {card.ot}
+                    {card.title ? `: ${card.title}` : ""}
+                  </h3>
+                  {card.notation && (
+                    <p className="mt-1 text-xs text-steel">Обозначение: {card.notation}</p>
+                  )}
+                </div>
+                {card.status === "ok" ? (
+                  <ToneBadge tone="green">Найден</ToneBadge>
+                ) : card.status === "not_found" ? (
+                  <ToneBadge tone="amber">Не найден в АРШИН</ToneBadge>
+                ) : (
+                  <ToneBadge tone="red">Не удалось загрузить</ToneBadge>
+                )}
+              </div>
+
+              {card.status === "not_found" && (
+                <p className="mt-2 text-sm text-steel">
+                  Типа СИ с таким номером нет в реестре АРШИН. Проверьте номер на опечатку.
+                </p>
+              )}
+              {card.status === "error" && (
+                <p className="mt-2 text-sm text-[var(--warning)]">
+                  Не удалось получить данные из АРШИН. Проверьте доступ к сервису и повторите.
+                </p>
+              )}
+
+              {card.status === "ok" && (
+                <>
+                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+                    {card.valid_to && (
+                      <ToneBadge tone="gray">действует до {ruDate(card.valid_to)}</ToneBadge>
+                    )}
+                    {card.spec_url && (
+                      <a
+                        className="btn-secondary btn-sm"
+                        href={card.spec_url}
+                        rel="noreferrer"
+                        target="_blank"
+                      >
+                        Описание типа (PDF)
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <div>
+                      <h4 className="text-xs font-semibold tracking-[0.14em] text-steel uppercase">
+                        МПИ
+                      </h4>
+                      {card.mpi.length === 0 ? (
+                        <p className="mt-1 text-xs text-steel">не указаны</p>
+                      ) : (
+                        <ul className="mt-2 space-y-1.5 text-sm text-ink">
+                          {card.mpi.map((item, index) => (
+                            <li
+                              className="rounded-lg border border-line px-2 py-1.5"
+                              key={`${card.ot}-mpi-${index}`}
+                            >
+                              <div className="font-medium">
+                                {item.months ? `${item.months} мес` : "срок не указан"}
+                              </div>
+                              {item.parameter && (
+                                <div className="mt-0.5 text-xs text-steel">{item.parameter}</div>
+                              )}
+                              {periodLabel(item.valid_from, item.valid_to) && (
+                                <div className="text-xs text-steel">
+                                  {periodLabel(item.valid_from, item.valid_to)}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div>
+                      <h4 className="text-xs font-semibold tracking-[0.14em] text-steel uppercase">
+                        Методики поверки
+                      </h4>
+                      {card.meth.length === 0 ? (
+                        <p className="mt-1 text-xs text-steel">не указаны</p>
+                      ) : (
+                        <ul className="mt-2 space-y-1.5 text-sm text-ink">
+                          {card.meth.map((item, index) => (
+                            <li
+                              className="rounded-lg border border-line px-2 py-1.5"
+                              key={`${card.ot}-meth-${index}`}
+                            >
+                              <div className="font-medium">
+                                {item.dec_num || item.title || "—"}
+                              </div>
+                              {item.dec_num && item.title && (
+                                <div className="mt-0.5 text-xs text-steel">{item.title}</div>
+                              )}
+                              {periodLabel(item.valid_from, item.valid_to) && (
+                                <div className="text-xs text-steel">
+                                  {periodLabel(item.valid_from, item.valid_to)}
+                                </div>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="mt-4">
+                    <h4 className="text-xs font-semibold tracking-[0.14em] text-steel uppercase">
+                      Модификации
+                    </h4>
+                    {card.mods.length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {card.mods.map((mod) => (
+                          <span
+                            className="rounded-full border border-line bg-[var(--surface-2)] px-2 py-0.5 text-xs text-ink"
+                            key={mod}
+                          >
+                            {mod}
+                          </span>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs text-steel">
+                        В справочнике модификаций пока нет. Если они нужны, закройте окно и
+                        нажмите «Обновить модификации».
+                      </p>
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+          ))}
+        </div>
+      </AppDialog>
     </div>
   )
 }

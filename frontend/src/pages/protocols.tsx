@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
-import { Download, FileText, Inbox, Loader2, Mail, Play, RefreshCw, Send, Trash2, X } from "lucide-react"
+import { Download, FileText, Inbox, Loader2, Mail, Play, Send, Trash2, X } from "lucide-react"
 import { toast } from "sonner"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { HealthBadge, jobStatusTone, ToneBadge } from "@/components/tone-badge"
 import { AppDialog } from "@/components/ui/app-dialog"
 import { EmptyState } from "@/components/ui/empty-state"
-import { HelpLink } from "@/components/layout/help-link"
 import { PageHeader } from "@/components/ui/page-header"
 import { Progress } from "@/components/ui/progress"
 import { Select } from "@/components/ui/select"
@@ -42,7 +41,6 @@ function jobProgressText(job: api.Job): string {
 
 export function ProtocolCheckPage() {
   const [jobs, setJobs] = useState<api.JobsStatus | null>(null)
-  const [refreshing, setRefreshing] = useState(false)
 
   const load = useCallback(async () => {
     try {
@@ -62,26 +60,11 @@ export function ProtocolCheckPage() {
   const pending = jobs?.pending ?? []
   const recent = jobs?.recent ?? []
 
-  async function manualRefresh() {
-    setRefreshing(true)
-    await load()
-    setRefreshing(false)
-  }
-
   return (
     <div className="space-y-6">
       <PageHeader
         title="Проверка протоколов"
         description="Автоматическая сверка протоколов поверки с ФГИС «Аршин» за выбранный месяц: скачиваем поверки, читаем PDF, распознаём данные и проверяем расхождения."
-        action={
-          <div className="flex flex-wrap gap-2">
-            <HelpLink />
-            <button className="btn-secondary btn-sm" disabled={refreshing} type="button" onClick={manualRefresh}>
-              <RefreshCw className={["h-4 w-4", refreshing ? "animate-spin" : ""].join(" ")} />
-              Обновить
-            </button>
-          </div>
-        }
       />
 
       <div className="grid gap-4 lg:grid-cols-2">

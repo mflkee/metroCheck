@@ -367,6 +367,44 @@ export interface PrecheckRunUser {
   last_at: string
 }
 
+export interface PrecheckRunPage {
+  items: PrecheckRunItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface PrecheckRunMonth {
+  month: string
+  count: number
+}
+
+export interface PrecheckTypeMpi {
+  months: number | null
+  parameter: string | null
+  valid_from: string | null
+  valid_to: string | null
+}
+
+export interface PrecheckTypeMeth {
+  title: string | null
+  dec_num: string | null
+  valid_from: string | null
+  valid_to: string | null
+}
+
+export interface PrecheckTypeCard {
+  ot: string
+  status: "ok" | "not_found" | "error" | string
+  title: string | null
+  notation: string | null
+  valid_to: string | null
+  spec_url: string | null
+  mpi: PrecheckTypeMpi[]
+  meth: PrecheckTypeMeth[]
+  mods: string[]
+}
+
 export interface PrecheckReference {
   types: number
   mpi: number
@@ -394,14 +432,27 @@ export async function runPrecheck(files: File[]): Promise<PrecheckRunResult> {
   return (await res.json()) as PrecheckRunResult
 }
 
-export function getPrecheckRuns(limit = 50, user?: string | null): Promise<PrecheckRunItem[]> {
-  const params = new URLSearchParams({ limit: String(limit) })
-  if (user) params.set("user", user)
-  return api<PrecheckRunItem[]>(`/v1/precheck/runs?${params.toString()}`)
+export function getPrecheckRuns(
+  options: { limit?: number; offset?: number; user?: string | null; month?: string | null } = {},
+): Promise<PrecheckRunPage> {
+  const params = new URLSearchParams({
+    limit: String(options.limit ?? 10),
+    offset: String(options.offset ?? 0),
+  })
+  if (options.user) params.set("user", options.user)
+  if (options.month) params.set("month", options.month)
+  return api<PrecheckRunPage>(`/v1/precheck/runs?${params.toString()}`)
 }
 
 export function getPrecheckRunUsers(): Promise<PrecheckRunUser[]> {
   return api<PrecheckRunUser[]>("/v1/precheck/runs/users")
+}
+
+export function getPrecheckRunMonths(user?: string | null): Promise<PrecheckRunMonth[]> {
+  const params = new URLSearchParams()
+  if (user) params.set("user", user)
+  const query = params.toString()
+  return api<PrecheckRunMonth[]>(`/v1/precheck/runs/months${query ? `?${query}` : ""}`)
 }
 
 export function getPrecheckRun(runId: number): Promise<PrecheckRunDetail> {
@@ -410,6 +461,27 @@ export function getPrecheckRun(runId: number): Promise<PrecheckRunDetail> {
 
 export function getPrecheckReference(): Promise<PrecheckReference> {
   return api<PrecheckReference>("/v1/precheck/reference")
+}
+
+/** Показать карточки типов СИ из АРШИН (МПИ, методики, модификации). */
+export function lookupPrecheckTypes(ots: string): Promise<PrecheckTypeCard[]> {
+  const form = new FormData()
+  form.append("ots", ots)
+  return fetch(BASE + "/v1/precheck/reference/lookup", {
+    method: "POST",
+    headers: authHeaders(false),
+    body: form,
+  }).then(async (res) => {
+    if (res.status === 401) {
+      unauthorizedHandler?.()
+      throw new ApiError("Unauthorized", 401)
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "")
+      throw new ApiError(text || `HTTP ${res.status}`, res.status)
+    }
+    return (await res.json()) as PrecheckTypeCard[]
+  })
 }
 
 export interface PrecheckSyncStats {

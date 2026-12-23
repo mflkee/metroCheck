@@ -3,7 +3,6 @@ import { Loader2, Mail, Plus, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { ToneBadge } from "@/components/tone-badge"
 import { EmptyState } from "@/components/ui/empty-state"
-import { HelpLink } from "@/components/layout/help-link"
 import { NumberInput } from "@/components/number-input"
 import { PageHeader } from "@/components/ui/page-header"
 import { Select } from "@/components/ui/select"
@@ -143,7 +142,6 @@ export function SchedulerPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        action={<HelpLink />}
         title="Планировщик"
         description="Расписание автоматических проверок протоколов и список адресов для отчётов"
       />

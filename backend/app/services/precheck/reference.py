@@ -266,6 +266,76 @@ async def ensure_types(
     return await load_types(session, ots), stats
 
 
+async def lookup_types(session: AsyncSession, ots: list[str]) -> list[dict]:
+    """Показать карточки типов СИ из АРШИН: ОТ, срок, МПИ, методики, модификации.
+
+    Карточки заодно сохраняются в справочник, чтобы следующая проверка пачки
+    сразу видела актуальные МПИ и методики. Модификации берутся из уже
+    собранного справочника (они извлекаются из PDF описаний типов).
+    """
+    todo = [ot for ot in dict.fromkeys((ot or "").strip() for ot in ots) if ot]
+    api = ArshinApi()
+    results: list[dict] = []
+    async with httpx.AsyncClient(headers={"User-Agent": "metroCheck-precheck/1.0"}) as client:
+        for ot in todo:
+            item: dict = {
+                "ot": ot,
+                "status": "ok",
+                "title": None,
+                "notation": None,
+                "valid_to": None,
+                "spec_url": None,
+                "mpi": [],
+                "meth": [],
+                "mods": [],
+            }
+            try:
+                card = await api.type_card(client, ot)
+            except httpx.HTTPError:
+                item["status"] = "error"
+                results.append(item)
+                continue
+            if not card:
+                item["status"] = "not_found"
+                results.append(item)
+                continue
+            if not await save_type(session, card, source="lookup"):
+                item["status"] = "not_found"
+                results.append(item)
+                continue
+            fields = _card_fields(card)
+            item.update({
+                "title": fields["title"],
+                "notation": fields["notation"],
+                "valid_to": fields["valid_to"],
+                "spec_url": fields["spec_url"],
+                "mpi": [
+                    {
+                        "months": m.get("mpi"),
+                        "parameter": (m.get("parameter") or "").strip() or None,
+                        "valid_from": iso(m.get("valid_from")),
+                        "valid_to": iso(m.get("valid_to")),
+                    }
+                    for m in (card.get("mpi") or [])
+                ],
+                "meth": [
+                    {
+                        "title": m.get("title"),
+                        "dec_num": m.get("dec_num"),
+                        "valid_from": iso(m.get("valid_from")),
+                        "valid_to": iso(m.get("valid_to")),
+                    }
+                    for m in (card.get("meth") or [])
+                ],
+            })
+            mod_rows = (await session.execute(
+                select(ArshinMod).where(ArshinMod.ot == ot))).scalars()
+            item["mods"] = sorted({m.name for m in mod_rows})
+            results.append(item)
+    await session.commit()
+    return results
+
+
 async def sync_mods(
     session: AsyncSession,
     ots: list[str] | None = None,

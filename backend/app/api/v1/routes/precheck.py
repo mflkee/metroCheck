@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.dependencies.auth import get_current_user
@@ -17,6 +19,7 @@ from app.models.precheck import ArshinMeth, ArshinMod, ArshinMpi, ArshinType, Pr
 from app.services.precheck import reference
 from app.services.precheck.service import run_precheck
 from app.utils import fmt_msk
+from app.utils.time import MSK
 
 router = APIRouter()
 
@@ -102,10 +105,22 @@ class RunDetailResponse(RunHistoryItem):
     objects: list[RunObjectInfo] = []
 
 
+class RunHistoryPage(BaseModel):
+    items: list[RunHistoryItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class RunUserItem(BaseModel):
     user: str | None
     count: int
     last_at: str
+
+
+class RunMonthItem(BaseModel):
+    month: str
+    count: int
 
 
 class ReferenceStats(BaseModel):
@@ -113,6 +128,32 @@ class ReferenceStats(BaseModel):
     mpi: int
     meth: int
     mods: int = 0
+
+
+class TypeCardMpi(BaseModel):
+    months: int | None = None
+    parameter: str | None = None
+    valid_from: str | None = None
+    valid_to: str | None = None
+
+
+class TypeCardMeth(BaseModel):
+    title: str | None = None
+    dec_num: str | None = None
+    valid_from: str | None = None
+    valid_to: str | None = None
+
+
+class TypeCardInfo(BaseModel):
+    ot: str
+    status: str
+    title: str | None = None
+    notation: str | None = None
+    valid_to: str | None = None
+    spec_url: str | None = None
+    mpi: list[TypeCardMpi] = []
+    meth: list[TypeCardMeth] = []
+    mods: list[str] = []
 
 
 def _history_fields(run: PrecheckRun) -> dict:
@@ -149,27 +190,78 @@ async def run_check(
     return RunResponse(**result)
 
 
-@router.get("/runs", response_model=list[RunHistoryItem])
+def _filters(user: str | None, month: str | None = None) -> list:
+    where = []
+    if user == "__none__":
+        where.append(PrecheckRun.user.is_(None))
+    elif user:
+        where.append(PrecheckRun.user == user)
+    if month:
+        try:
+            year, month_number = (int(part) for part in month.split("-", 1))
+            if not 1 <= month_number <= 12:
+                raise ValueError
+            next_year, next_month = (year + 1, 1) if month_number == 12 else (year, month_number + 1)
+            start = datetime(year, month_number, 1, tzinfo=MSK).astimezone(UTC).replace(tzinfo=None)
+            end = datetime(next_year, next_month, 1, tzinfo=MSK).astimezone(UTC).replace(tzinfo=None)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="month должен быть в формате ГГГГ-ММ") from None
+        where.extend([PrecheckRun.created_at >= start, PrecheckRun.created_at < end])
+    return where
+
+
+@router.get("/runs", response_model=RunHistoryPage)
 async def list_runs(
-    limit: int = 50,
+    limit: int = 10,
     offset: int = 0,
+    user: str | None = None,
+    month: str | None = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),  # noqa: ARG001
+) -> RunHistoryPage:
+    """История проверок: фильтры по пользователю и месяцу, постранично."""
+    where = _filters(user, month)
+    limit = min(max(limit, 1), 100)
+    offset = max(offset, 0)
+    total = int((await db.execute(
+        select(func.count()).select_from(PrecheckRun).where(*where)
+    )).scalar() or 0)
+    stmt = (
+        select(PrecheckRun)
+        .where(*where)
+        .order_by(PrecheckRun.created_at.desc(), PrecheckRun.id.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).scalars()
+    return RunHistoryPage(
+        items=[RunHistoryItem(**_history_fields(r)) for r in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/runs/months", response_model=list[RunMonthItem])
+async def list_run_months(
     user: str | None = None,
     db: AsyncSession = Depends(get_db),
     current_user: dict = Depends(get_current_user),  # noqa: ARG001
-) -> list[RunHistoryItem]:
-    """История проверок с фильтром по пользователю (кто запустил)."""
-    stmt = select(PrecheckRun)
-    if user == "__none__":
-        stmt = stmt.where(PrecheckRun.user.is_(None))
-    elif user:
-        stmt = stmt.where(PrecheckRun.user == user)
-    stmt = (
-        stmt.order_by(PrecheckRun.created_at.desc(), PrecheckRun.id.desc())
-        .offset(max(offset, 0))
-        .limit(min(max(limit, 1), 200))
-    )
-    rows = (await db.execute(stmt)).scalars()
-    return [RunHistoryItem(**_history_fields(r)) for r in rows]
+) -> list[RunMonthItem]:
+    """Месяцы, за которые есть проверки, для фильтра истории."""
+    where = _filters(user)
+    month_expr = func.to_char(
+        PrecheckRun.created_at + text("interval '3 hours'"), "YYYY-MM")
+    rows = (await db.execute(
+        select(month_expr.label("month"), func.count(PrecheckRun.id))
+        .where(*where)
+        .group_by(month_expr)
+        .order_by(month_expr.desc())
+    )).all()
+    return [
+        RunMonthItem(month=str(month), count=int(count))
+        for month, count in rows if month
+    ]
 
 
 @router.get("/runs/users", response_model=list[RunUserItem])
@@ -242,6 +334,22 @@ async def reference_stats(
 
     return ReferenceStats(types=await count(ArshinType), mpi=await count(ArshinMpi),
                           meth=await count(ArshinMeth), mods=await count(ArshinMod))
+
+
+@router.post("/reference/lookup", response_model=list[TypeCardInfo])
+async def reference_lookup(
+    ots: str = Form(..., description="номера ОТ через запятую или с новой строки"),
+    db: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),  # noqa: ARG001
+) -> list[TypeCardInfo]:
+    """Показать карточки типов СИ из АРШИН: МПИ, методики, модификации."""
+    items = [part.strip() for part in ots.replace(",", "\n").split("\n") if part.strip()]
+    if not items:
+        raise HTTPException(status_code=400, detail="передайте хотя бы один номер ОТ")
+    if len(items) > 50:
+        raise HTTPException(status_code=400, detail="не больше 50 номеров ОТ за раз")
+    rows = await reference.lookup_types(db, items)
+    return [TypeCardInfo(**row) for row in rows]
 
 
 @router.post("/reference/mods")

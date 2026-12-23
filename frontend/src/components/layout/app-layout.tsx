@@ -3,7 +3,7 @@ import { CalendarClock, FileCheck2, FileText } from "lucide-react"
 import { Outlet } from "react-router-dom"
 import { AppShell, type NavSection } from "@/components/app-shell"
 import { AccountMenu } from "@/components/layout/account-menu"
-import { HelpIcon } from "@/components/layout/help-link"
+import { HelpIcon } from "@/components/layout/help-icon"
 import { VersionBadgeWithHistory } from "@/components/version-history"
 import { HealthIndicator } from "@/components/layout/health-indicator"
 

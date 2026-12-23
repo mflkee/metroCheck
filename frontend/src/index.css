@@ -14,3 +14,9 @@
  */
 @import "tailwindcss";
 @import "./metro-theme.css";
+
+/* Воздух между смысловыми блоками меню (основные разделы / настройки). */
+.sidebar-shell nav + nav,
+.sidebar-drawer__panel nav + nav {
+  margin-top: 1.15rem;
+}
