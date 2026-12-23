@@ -9,11 +9,24 @@ from __future__ import annotations
 
 import asyncio
 import calendar as pycalendar
+from dataclasses import dataclass
 from datetime import date
+from time import monotonic
 
 import httpx
 
-_CACHE: dict[tuple[int, int], str | None] = {}
+_NO_DATA = "101"  # isdayoff отвечает так, если календарь на год ещё не опубликован
+_FAIL_TTL = 600.0  # ошибки и отсутствие данных перепроверяем через 10 минут
+
+
+@dataclass(frozen=True)
+class _Entry:
+    data: str | None
+    error: bool
+    expires_at: float | None
+
+
+_CACHE: dict[tuple[int, int], _Entry] = {}
 _LOCK = asyncio.Lock()
 
 _URL = "https://isdayoff.ru/api/getdata"
@@ -21,16 +34,23 @@ _TIMEOUT = 10.0
 _HEADERS = {"User-Agent": "metroCheck-precheck/1.0"}
 
 
-async def _month_data(year: int, month: int) -> str | None:
-    """Строка из 0/1/2/4 по дням месяца или None, если календарь недоступен."""
+async def _month_data(year: int, month: int) -> tuple[str | None, bool]:
+    """Вернуть (строка по дням месяца или None, была ли ошибка загрузки).
+
+    None без ошибки означает, что календарь на этот месяц ещё не опубликован
+    (isdayoff отвечает 101): для будущих лет это нормально и не предупреждение.
+    """
     key = (year, month)
-    if key in _CACHE:
-        return _CACHE[key]
+    cached = _CACHE.get(key)
+    if cached is not None and (cached.expires_at is None or cached.expires_at > monotonic()):
+        return cached.data, cached.error
 
     async with _LOCK:
-        if key in _CACHE:
-            return _CACHE[key]
+        cached = _CACHE.get(key)
+        if cached is not None and (cached.expires_at is None or cached.expires_at > monotonic()):
+            return cached.data, cached.error
         text: str | None = None
+        failed = True
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT, headers=_HEADERS) as client:
                 response = await client.get(_URL, params={"year": year, "month": month})
@@ -39,10 +59,14 @@ async def _month_data(year: int, month: int) -> str | None:
             days = pycalendar.monthrange(year, month)[1]
             if len(raw) >= days and set(raw[:days]) <= {"0", "1", "2", "4"}:
                 text = raw[:days]
+                failed = False
+            elif raw == _NO_DATA:
+                failed = False
         except Exception:
-            text = None
-        _CACHE[key] = text
-        return text
+            failed = True
+        expires_at = None if text is not None else monotonic() + _FAIL_TTL
+        _CACHE[key] = _Entry(data=text, error=failed, expires_at=expires_at)
+        return text, failed
 
 
 def _label(day: date) -> str:
@@ -58,12 +82,13 @@ async def load_days(dates: list[date]) -> tuple[dict[str, str], set[int]]:
     wanted = {(d.year, d.month) for d in dates}
     failed_years: set[int] = set()
     for year, month in sorted(wanted):
-        if await _month_data(year, month) is None:
+        data, failed = await _month_data(year, month)
+        if data is None and failed:
             failed_years.add(year)
 
     result: dict[str, str] = {}
     for day in dates:
-        data = await _month_data(day.year, day.month)
+        data, _ = await _month_data(day.year, day.month)
         if data is None:
             continue
         index = day.day - 1
