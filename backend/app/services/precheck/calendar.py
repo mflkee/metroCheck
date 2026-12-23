@@ -54,14 +54,15 @@ async def _month_data(year: int, month: int) -> tuple[str | None, bool]:
         try:
             async with httpx.AsyncClient(timeout=_TIMEOUT, headers=_HEADERS) as client:
                 response = await client.get(_URL, params={"year": year, "month": month})
+            raw = response.text.strip()
+            if response.status_code == 404 and raw == _NO_DATA:
+                failed = False
+            else:
                 response.raise_for_status()
-                raw = response.text.strip()
-            days = pycalendar.monthrange(year, month)[1]
-            if len(raw) >= days and set(raw[:days]) <= {"0", "1", "2", "4"}:
-                text = raw[:days]
-                failed = False
-            elif raw == _NO_DATA:
-                failed = False
+                days = pycalendar.monthrange(year, month)[1]
+                if len(raw) >= days and set(raw[:days]) <= {"0", "1", "2", "4"}:
+                    text = raw[:days]
+                    failed = False
         except Exception:
             failed = True
         expires_at = None if text is not None else monotonic() + _FAIL_TTL

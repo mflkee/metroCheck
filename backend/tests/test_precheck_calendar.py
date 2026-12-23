@@ -6,14 +6,16 @@ from app.services.precheck import calendar
 
 
 class _Response:
-    def __init__(self, text: str) -> None:
+    def __init__(self, status_code: int, text: str) -> None:
+        self.status_code = status_code
         self.text = text
 
     def raise_for_status(self) -> None:
-        return None
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
 
 
-def _fake_client(responses: list[str | Exception]):
+def _fake_client(responses: list[str | tuple[int, str] | Exception]):
     calls: list[tuple[int | None, int | None]] = []
 
     def factory(*args, **kwargs):
@@ -30,7 +32,11 @@ def _fake_client(responses: list[str | Exception]):
                 value = responses.pop(0)
                 if isinstance(value, Exception):
                     raise value
-                return _Response(value)
+                if isinstance(value, tuple):
+                    status, text = value
+                else:
+                    status, text = 200, value
+                return _Response(status, text)
 
         return _Client()
 
@@ -45,7 +51,7 @@ def _clear_cache():
 
 
 async def test_unpublished_future_year_is_not_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    factory, _ = _fake_client(["101"])
+    factory, _ = _fake_client([(404, "101")])
     monkeypatch.setattr(calendar.httpx, "AsyncClient", factory)
 
     nonworking, failed = await calendar.load_days([date(2028, 12, 25)])
