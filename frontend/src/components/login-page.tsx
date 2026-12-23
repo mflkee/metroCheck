@@ -25,10 +25,12 @@ export function LoginPage() {
   return (
     <main className="auth-layout">
       <section className="auth-panel space-y-6">
-        <p className="text-base font-semibold tracking-[0.02em] text-signal-info">metroChek</p>
+        <p className="text-base font-semibold tracking-[0.02em] text-signal-info">metroCheck</p>
         <div>
           <h2 className="text-xl font-semibold text-ink">Вход</h2>
-          <p className="mt-2 text-sm text-steel">Контроль протоколов поверки.</p>
+          <p className="mt-2 text-sm text-steel">
+            Проверка протоколов поверки и пачек перед загрузкой в АРШИН.
+          </p>
         </div>
         <form className="space-y-4" onSubmit={handleSubmit}>
           <label className="block text-sm text-steel">

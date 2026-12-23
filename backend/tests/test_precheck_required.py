@@ -44,9 +44,16 @@ def test_present_verifier_is_not_flagged():
     assert not any(issue.column == "Поверитель" for issue in issues)
 
 
-def test_mvp_profile_checks_environment_parameters():
+def test_all_rules_are_enabled_without_profiles():
+    assert rules.rule_required in rules.RULES
+    assert rules.rule_conditions in rules.RULES
+    assert rules.rule_dates in rules.RULES
+    assert not hasattr(rules, "PROFILES")
+
+
+def test_default_run_checks_environment_parameters():
     row = make_row(temperature="", pressure="", humidity="")
-    issues = rules.run([row], rules.Context(profile="mvp"))
+    issues = rules.run([row], rules.Context())
     missing = {
         issue.column
         for issue in issues

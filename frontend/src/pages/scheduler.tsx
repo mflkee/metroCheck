@@ -3,6 +3,7 @@ import { Loader2, Mail, Plus, Save, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { ToneBadge } from "@/components/tone-badge"
 import { EmptyState } from "@/components/ui/empty-state"
+import { HelpLink } from "@/components/layout/help-link"
 import { NumberInput } from "@/components/number-input"
 import { PageHeader } from "@/components/ui/page-header"
 import { Select } from "@/components/ui/select"
@@ -141,7 +142,11 @@ export function SchedulerPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Планировщик" description="Настройка автоматических проверок" />
+      <PageHeader
+        action={<HelpLink />}
+        title="Планировщик"
+        description="Расписание автоматических проверок протоколов и список адресов для отчётов"
+      />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <section className="section-card">
@@ -210,9 +215,9 @@ export function SchedulerPage() {
             <div className="space-y-2">
               <label className="text-sm text-steel">Email для отчётов</label>
               <p className="text-xs text-steel">
-                Ползунок у адреса — автоматическая отправка отчёта после проверки именно ему.
-                Если выключить у всех, отчёт всё равно формируется; отправить вручную можно на
-                дашборде кнопкой «Отправить отчёт».
+                Ползунок у адреса включает автоматическую отправку отчёта после проверки именно
+                ему. Если выключить у всех, отчёт всё равно формируется, а отправить вручную можно
+                на странице «Проверка протоколов» кнопкой «Отправить отчёт».
               </p>
               <div className="flex gap-2">
                 <input
@@ -271,17 +276,20 @@ export function SchedulerPage() {
           <h3 className="text-lg font-semibold text-ink">Информация</h3>
           <div className="mt-4 space-y-3 text-sm leading-relaxed text-steel">
             <p>
-              <b className="text-ink">Ручной</b> — проверка только по запросу
+              <b className="text-ink">Ручной</b> — проверки запускаются только кнопкой на странице
+              «Проверка протоколов».
             </p>
             <p>
-              <b className="text-ink">Авто</b> — запуск по расписанию
+              <b className="text-ink">Авто</b> — проверка запускается сама по расписанию ниже.
             </p>
             <p>
-              <b className="text-ink">Сдвиг</b> — какой месяц проверять (0 = текущий, -1 = прошлый)
+              <b className="text-ink">Сдвиг месяца</b> — какой месяц проверять относительно
+              текущего: 0 — этот месяц, -1 — прошлый, -2 — позапрошлый.
             </p>
             <p>
               <b className="text-ink">Email</b> — отчёт уходит автоматически тем адресам, у кого
-              включён ползунок; остальным можно отправить вручную с дашборда
+              включён ползунок; остальным можно отправить вручную на странице «Проверка
+              протоколов».
             </p>
           </div>
         </section>

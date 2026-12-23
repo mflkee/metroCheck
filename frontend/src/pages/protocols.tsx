@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { HealthBadge, jobStatusTone, ToneBadge } from "@/components/tone-badge"
 import { AppDialog } from "@/components/ui/app-dialog"
 import { EmptyState } from "@/components/ui/empty-state"
+import { HelpLink } from "@/components/layout/help-link"
 import { PageHeader } from "@/components/ui/page-header"
 import { Progress } from "@/components/ui/progress"
 import { Select } from "@/components/ui/select"
@@ -15,12 +16,31 @@ import { formatSeconds, fmtDate, MONTHS, padMonth, yearOptions } from "@/lib/for
 
 const HEALTH_ITEMS = [
   { label: "АРШИН API", key: "arshin_api" },
-  { label: "Токен АРШИН", key: "arshin_token" },
+  { label: "Токен ЛК АРШИН", key: "arshin_token" },
   { label: "Token Agent", key: "token_agent" },
-  { label: "OpenRouter", key: "openrouter" },
+  { label: "OpenRouter (распознавание)", key: "openrouter" },
 ]
 
-export function DashboardPage() {
+const JOB_STATUS_LABEL: Record<string, string> = {
+  pending: "В очереди",
+  paused: "Пауза",
+  running: "Выполняется",
+  completed: "Готово",
+  failed: "Ошибка",
+  cancelled: "Отменено",
+}
+
+function jobStatusLabel(status?: string): string {
+  if (!status) return "—"
+  return JOB_STATUS_LABEL[status] ?? status
+}
+
+function jobProgressText(job: api.Job): string {
+  if (!job.progress || ["Completed", "Failed", "Cancelled"].includes(job.progress)) return ""
+  return job.progress
+}
+
+export function ProtocolCheckPage() {
   const [jobs, setJobs] = useState<api.JobsStatus | null>(null)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -51,13 +71,16 @@ export function DashboardPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Дашборд"
-        description="Контроль протоколов поверки"
+        title="Проверка протоколов"
+        description="Автоматическая сверка протоколов поверки с ФГИС «Аршин» за выбранный месяц: скачиваем поверки, читаем PDF, распознаём данные и проверяем расхождения."
         action={
-          <button className="btn-secondary btn-sm" disabled={refreshing} type="button" onClick={manualRefresh}>
-            <RefreshCw className={["h-4 w-4", refreshing ? "animate-spin" : ""].join(" ")} />
-            Обновить
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <HelpLink />
+            <button className="btn-secondary btn-sm" disabled={refreshing} type="button" onClick={manualRefresh}>
+              <RefreshCw className={["h-4 w-4", refreshing ? "animate-spin" : ""].join(" ")} />
+              Обновить
+            </button>
+          </div>
         }
       />
 
@@ -71,7 +94,7 @@ export function DashboardPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-lg font-semibold text-ink">Очередь</h3>
-              <p className="mt-1 text-sm text-steel">Задачи, ожидающие запуска</p>
+              <p className="mt-1 text-sm text-steel">Задачи, ожидающие запуска по порядку</p>
             </div>
             <ToneBadge tone="blue">{pending.length}</ToneBadge>
           </div>
@@ -79,7 +102,11 @@ export function DashboardPage() {
             {jobs === null ? (
               <p className="text-sm text-steel">Загрузка...</p>
             ) : pending.length === 0 ? (
-              <EmptyState icon={<Inbox className="size-7" />} title="Очередь пуста" />
+              <EmptyState
+                description="Новые проверки появятся здесь после запуска."
+                icon={<Inbox className="size-7" />}
+                title="Очередь пуста"
+              />
             ) : (
               <div className="space-y-2">
                 {pending.map((job) => (
@@ -91,7 +118,7 @@ export function DashboardPage() {
                     <span className="text-steel">
                       {job.year}-{padMonth(job.month)}
                     </span>
-                    <ToneBadge tone="amber">{job.job_type === "manual" ? "Ручн" : "Авто"}</ToneBadge>
+                    <ToneBadge tone="amber">{job.job_type === "manual" ? "Ручная" : "Авто"}</ToneBadge>
                     <span className="flex-1 truncate text-steel" title={job.progress || "Ожидание..."}>
                       {job.progress || "Ожидание..."}
                     </span>
@@ -119,14 +146,18 @@ export function DashboardPage() {
 
         <section className="section-card">
           <div>
-            <h3 className="text-lg font-semibold text-ink">Последние</h3>
-            <p className="mt-1 text-sm text-steel">История проверок</p>
+            <h3 className="text-lg font-semibold text-ink">Последние проверки</h3>
+            <p className="mt-1 text-sm text-steel">История запусков, статусы и отчёты</p>
           </div>
           <div className="mt-4">
             {jobs === null ? (
               <p className="text-sm text-steel">Загрузка...</p>
             ) : recent.length === 0 ? (
-              <EmptyState icon={<FileText className="size-7" />} title="История пуста" />
+              <EmptyState
+                description="Запустите первую проверку в блоке выше."
+                icon={<FileText className="size-7" />}
+                title="Проверок ещё не было"
+              />
             ) : (
               <div className="space-y-2">
                 {recent.slice(0, 10).map((job) => (
@@ -138,9 +169,11 @@ export function DashboardPage() {
                     <span className="text-steel">
                       {job.year}-{padMonth(job.month)}
                     </span>
-                    <ToneBadge tone={jobStatusTone(job.status)}>{job.status}</ToneBadge>
-                    <span className="flex-1 truncate text-steel" title={job.progress || "—"}>
-                      {job.progress || "—"}
+                    <ToneBadge tone={jobStatusTone(job.status)}>
+                      {jobStatusLabel(job.status)}
+                    </ToneBadge>
+                    <span className="flex-1 truncate text-steel" title={jobProgressText(job) || "—"}>
+                      {jobProgressText(job) || "—"}
                     </span>
                     <span className="text-xs text-steel">{fmtDate(job.completed_at || job.started_at)}</span>
                     <ReportButton id={job.id} />
@@ -195,8 +228,8 @@ function SystemCard() {
     <section className="section-card">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h3 className="text-lg font-semibold text-ink">Система</h3>
-          <p className="mt-1 text-sm text-steel">Состояние внешних зависимостей</p>
+          <h3 className="text-lg font-semibold text-ink">Состояние системы</h3>
+          <p className="mt-1 text-sm text-steel">АРШИН, токен личного кабинета и распознавание</p>
         </div>
         <ToneBadge tone={problemCount === 0 ? "green" : "red"}>
           {problemCount === 0 ? "OK" : `Ошибки: ${problemCount}`}
@@ -263,7 +296,10 @@ function RunCheckCard({ onEnqueued }: { onEnqueued: () => void | Promise<void> }
     <section className="section-card">
       <div>
         <h3 className="text-lg font-semibold text-ink">Запустить проверку</h3>
-        <p className="mt-1 text-sm text-steel">Поставить задачу в очередь вручную</p>
+        <p className="mt-1 text-sm text-steel">
+          Выберите месяц: программа скачает поверки из АРШИН, найдёт PDF-протоколы,
+          распознает данные и сверит их.
+        </p>
       </div>
       <div className="mt-4 space-y-3">
         <div className="flex flex-wrap items-end gap-2">
@@ -287,14 +323,20 @@ function RunCheckCard({ onEnqueued }: { onEnqueued: () => void | Promise<void> }
           </label>
           <button className="btn-primary disabled:opacity-60" disabled={busy} type="button" onClick={run}>
             {busy ? <Loader2 className="animate-spin" /> : <Play />}
-            Запустить
+            Запустить проверку
           </button>
         </div>
         <div className="border-t border-line" />
-        <label className="flex items-center gap-3 text-sm text-ink" htmlFor="run-check-lk">
-          <Switch checked={useLk} id="run-check-lk" onCheckedChange={setUseLk} />
-          С ЛК (Личный кабинет АРШИН)
-        </label>
+        <div className="space-y-1">
+          <label className="flex items-center gap-3 text-sm text-ink" htmlFor="run-check-lk">
+            <Switch checked={useLk} id="run-check-lk" onCheckedChange={setUseLk} />
+            Сверить с личным кабинетом АРШИН (ЛК)
+          </label>
+          <p className="pl-11 text-xs text-steel">
+            С этой опцией проверка дождётся свежего токена ЛК и сверит детальные данные:
+            условия среды, поверителя и сведения из ЛК.
+          </p>
+        </div>
       </div>
     </section>
   )
@@ -314,7 +356,7 @@ function RunningJobCard({
       <div className="flex items-start justify-between gap-3">
         <div>
           <h3 className="text-lg font-semibold text-ink">Активная проверка</h3>
-          <p className="mt-1 text-sm text-steel">Текущий прогресс выполнения</p>
+          <p className="mt-1 text-sm text-steel">Текущий этап и прогресс выполнения</p>
         </div>
         {running ? <ReportButton id={running.id} /> : null}
         {running ? <SendReportButton job={running} /> : null}
@@ -323,7 +365,11 @@ function RunningJobCard({
         {loading ? (
           <p className="text-sm text-steel">Загрузка...</p>
         ) : !running ? (
-          <EmptyState icon={<FileText className="size-7" />} title="Нет активных проверок" />
+          <EmptyState
+            description="Когда запустите проверку, здесь появится прогресс по этапам."
+            icon={<FileText className="size-7" />}
+            title="Сейчас ничего не проверяется"
+          />
         ) : (
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-3">
@@ -335,7 +381,7 @@ function RunningJobCard({
                 <div className="text-xs text-steel">
                   #{running.id} · {running.job_type === "manual" ? "Ручная" : "Авто"}
                   {running.waiting_for_token && (
-                    <span className="text-[var(--warning)]"> · Токен истёк</span>
+                    <span className="text-[var(--warning)]"> · Ожидает свежий токен ЛК</span>
                   )}
                 </div>
               </div>
@@ -372,8 +418,8 @@ function renderPhaseStats(job: api.Job) {
     <>
       <div className="border-t border-line" />
       <div className="text-xs text-steel">
-        📊 {stats.public_api?.saved ?? 0} записей · 📁 {stats.protocol_scan?.found ?? 0} файлов · 🔍{" "}
-        {stats.protocol_ocr?.extracted ?? 0} обработано
+        Записей из АРШИН: {stats.public_api?.saved ?? 0} · PDF-протоколов найдено:{" "}
+        {stats.protocol_scan?.found ?? 0} · обработано: {stats.protocol_ocr?.extracted ?? 0}
       </div>
     </>
   )

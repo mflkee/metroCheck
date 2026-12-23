@@ -268,7 +268,6 @@ def _setup_print(ws: Worksheet, title_rows: str | None) -> None:
 def build_report(
     files: list[dict],
     issues: list[Issue],
-    profile: str,
     checked_at: datetime | None = None,
     reference_note: str = "",
     objects: list[dict] | None = None,
@@ -295,8 +294,7 @@ def build_report(
     ws.row_dimensions[1].height = 30
 
     _span(ws, 2, 1, COLUMNS,
-          f"Сформировано: {stamp}  ·  metroCheck  ·  профиль: "
-          f"{'обязательные поля, МПИ, ОТ, методика' if profile == 'mvp' else 'полный'}",
+          f"Сформировано: {stamp}  ·  metroCheck  ·  полная проверка",
           font=MUTED, align=Alignment(horizontal="right", vertical="center"))
     ws.row_dimensions[2].height = 18
     ws.row_dimensions[3].height = 8

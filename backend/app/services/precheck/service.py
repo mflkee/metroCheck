@@ -309,13 +309,12 @@ async def _load_history(
 async def run_precheck(
     session: AsyncSession,
     files: list[tuple[str, bytes]],
-    profile: str = "mvp",
-    online: bool = True,
     user: str | None = None,
 ) -> dict:
-    """Проверить файлы и сохранить отчёт.
+    """Проверить файлы по полному набору правил и сохранить отчёт.
 
-    Возвращает словарь: run_id, files[], totals{}, report_url.
+    Справочник типов из АРШИН всегда догружается автоматически, отдельного
+    упрощённого профиля нет. Возвращает словарь: run_id, files[], totals{}, report_url.
     """
     if not files:
         raise ValueError("не передано ни одного файла")
@@ -350,7 +349,7 @@ async def run_precheck(
     ots = sorted({(r.get("ot") or "").strip() for f in parsed for r in f.records
                   if r.get("ot")})
     types, ref_stats = await ensure_types(
-        session, ots, online=online,
+        session, ots,
         limit=settings.PRECHECK_ONLINE_LIMIT,
         ttl_days=settings.PRECHECK_REFERENCE_TTL_DAYS,
     )
@@ -359,20 +358,19 @@ async def run_precheck(
 
     nonworking_days: dict[str, str] = {}
     calendar_failed_years: set[int] = set()
-    if online:
-        check_dates: list[date] = []
-        for rec in all_records:
-            for key in ("vrf_date", "valid_date"):
-                raw = rec.get(key)
-                if not raw:
-                    continue
-                try:
-                    check_dates.append(date.fromisoformat(str(raw)[:10]))
-                except ValueError:
-                    continue
-        if check_dates:
-            nonworking_days, calendar_failed_years = await production_calendar.load_days(
-                check_dates, today=today)
+    check_dates: list[date] = []
+    for rec in all_records:
+        for key in ("vrf_date", "valid_date"):
+            raw = rec.get(key)
+            if not raw:
+                continue
+            try:
+                check_dates.append(date.fromisoformat(str(raw)[:10]))
+            except ValueError:
+                continue
+    if check_dates:
+        nonworking_days, calendar_failed_years = await production_calendar.load_days(
+            check_dates, today=today)
 
     previous, published = await _load_history(session, all_records)
     docnums = sorted({str(r.get("docnum") or "").strip() for r in all_records
@@ -393,8 +391,6 @@ async def run_precheck(
         conditions_by_date=conditions,
         nonworking_days=nonworking_days,
         calendar_failed_years=calendar_failed_years,
-        profile=profile,
-        online=online,
         reference_failed=set(ref_stats.get("error_ots", []))
         | set(ref_stats.get("skipped_missing", [])),
         reference_not_found=set(ref_stats.get("not_found_ots", [])),
@@ -443,7 +439,7 @@ async def run_precheck(
                           f"из них новых — {ref_stats['missing']}")
     objects = _object_stats(parsed, all_issues)
     records = {(item.name, r["row"]): r for item in parsed for r in item.records}
-    report = build_report(file_rows, all_issues, profile, reference_note=reference_note,
+    report = build_report(file_rows, all_issues, reference_note=reference_note,
                           objects=objects, records=records)
     stamp = msk_now().strftime("%d.%m.%Y %H-%M-%S")
     report_path = os.path.join(_reports_dir(), f"Перед АРШИНом {stamp} (МСК).xlsx")
@@ -460,7 +456,7 @@ async def run_precheck(
         "skipped_missing": ref_stats.get("skipped_missing", []),
     }
     calendar_payload = {
-        "checked": online,
+        "checked": True,
         "nonworking_dates": len(nonworking_days),
         "failed_years": sorted(calendar_failed_years),
     }
@@ -476,7 +472,7 @@ async def run_precheck(
     calendar_warnings = len(calendar_failed_years)
     run = PrecheckRun(
         user=user,
-        profile=profile,
+        profile="full",
         files=file_rows,
         details=details,
         rows=sum(f["rows"] for f in file_rows),
@@ -490,7 +486,6 @@ async def run_precheck(
 
     return {
         "run_id": run.id,
-        "profile": profile,
         "files": file_rows,
         "skipped": problems,
         "totals": {

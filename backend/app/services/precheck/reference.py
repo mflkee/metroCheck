@@ -233,19 +233,16 @@ def _is_stale(card: dict, ttl_days: int, now: datetime) -> bool:
 async def ensure_types(
     session: AsyncSession,
     ots: list[str],
-    online: bool = True,
     limit: int = 40,
     ttl_days: int = 7,
 ) -> tuple[dict[str, dict], dict[str, int]]:
     """Достать карточки типов, обновив отсутствующие и устаревшие (TTL).
 
+    Справочник из АРШИН догружается всегда: отдельного выключателя у проверки нет.
     Возвращает (карточки, статистика обновления). TTL нужен, чтобы замечать
     изменения в описании типа — например, новую редакцию методики поверки.
     """
     known = await load_types(session, ots)
-    if not online:
-        return known, {"missing": 0, "stale": 0, "refreshed": 0}
-
     now = datetime.utcnow()
     missing = [ot for ot in ots if ot and ot not in known]
     stale = [ot for ot, card in known.items() if _is_stale(card, ttl_days, now)]

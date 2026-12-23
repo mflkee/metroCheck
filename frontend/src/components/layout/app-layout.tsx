@@ -1,8 +1,9 @@
 import type { ReactNode } from "react"
-import { CalendarClock, FileCheck2, LayoutDashboard } from "lucide-react"
+import { CalendarClock, FileCheck2, FileText } from "lucide-react"
 import { Outlet } from "react-router-dom"
 import { AppShell, type NavSection } from "@/components/app-shell"
 import { AccountMenu } from "@/components/layout/account-menu"
+import { HelpIcon } from "@/components/layout/help-link"
 import { VersionBadgeWithHistory } from "@/components/version-history"
 import { HealthIndicator } from "@/components/layout/health-indicator"
 
@@ -15,16 +16,10 @@ const NAV: NavSection[] = [
     items: [
       {
         to: "/",
-        label: "Дашборд",
-        description: "Очередь, история и запуск проверок",
-        icon: <LayoutDashboard className="h-5 w-5" />,
+        label: "Проверка протоколов",
+        description: "Очередь, запуск и отчёты",
+        icon: <FileText className="h-5 w-5" />,
         end: true,
-      },
-      {
-        to: "/scheduler",
-        label: "Планировщик",
-        description: "Расписание и email-отчёты",
-        icon: <CalendarClock className="h-5 w-5" />,
       },
       {
         to: "/precheck",
@@ -34,14 +29,38 @@ const NAV: NavSection[] = [
       },
     ],
   },
+  {
+    label: "Настройки",
+    items: [
+      {
+        to: "/scheduler",
+        label: "Планировщик",
+        description: "Расписание и email-отчёты",
+        icon: <CalendarClock className="h-5 w-5" />,
+      },
+    ],
+  },
 ]
+
+const HELP_SECTION: NavSection = {
+  label: "Справка",
+  items: [
+    {
+      to: "/help",
+      label: "Документация",
+      description: "Как всё устроено и что проверяется",
+      icon: <HelpIcon />,
+    },
+  ],
+}
 
 export function AppLayout({ children }: { children?: ReactNode }) {
   return (
     <AppShell
-      brand="metroChek"
+      brand="metroCheck"
       brandTo="/"
-      mobileNavTitle="metroChek"
+      help={HELP_SECTION}
+      mobileNavTitle="metroCheck"
       nav={NAV}
       statusIndicator={<HealthIndicator />}
       topbarActions={<AccountMenu />}

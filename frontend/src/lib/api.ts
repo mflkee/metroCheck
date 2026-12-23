@@ -331,7 +331,6 @@ export interface PrecheckObjectInfo {
 
 export interface PrecheckRunResult {
   run_id: number
-  profile: string
   files: PrecheckFileInfo[]
   skipped: string[]
   totals: { rows: number; errors: number; warnings: number }
@@ -346,7 +345,6 @@ export interface PrecheckRunItem {
   id: number
   created_at: string
   user: string | null
-  profile: string
   rows: number
   errors: number
   warnings: number
@@ -376,15 +374,10 @@ export interface PrecheckReference {
   mods: number
 }
 
-/** Проверить пачку: файлы уходят multipart-ом, ответ — сводка (отчёт скачивается отдельно). */
-export async function runPrecheck(
-  files: File[],
-  options: { profile: "mvp" | "full"; online: boolean },
-): Promise<PrecheckRunResult> {
+/** Проверить пачку: всегда полный набор правил, справочник из АРШИН догружается сам. */
+export async function runPrecheck(files: File[]): Promise<PrecheckRunResult> {
   const form = new FormData()
   for (const file of files) form.append("files", file, file.name)
-  form.append("profile", options.profile)
-  form.append("online", options.online ? "true" : "false")
   const res = await fetch(BASE + "/v1/precheck/run", {
     method: "POST",
     headers: authHeaders(false),

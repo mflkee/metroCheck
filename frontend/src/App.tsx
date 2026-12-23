@@ -2,8 +2,9 @@ import { BrowserRouter, Route, Routes } from "react-router-dom"
 import { Toaster } from "sonner"
 import { AppLayout } from "@/components/layout/app-layout"
 import { LoginPage } from "@/components/login-page"
-import { DashboardPage } from "@/pages/dashboard"
+import { HelpPage } from "@/pages/help"
 import { PrecheckPage } from "@/pages/precheck"
+import { ProtocolCheckPage } from "@/pages/protocols"
 import { SchedulerPage } from "@/pages/scheduler"
 import { AuthProvider, useAuth } from "@/state/auth"
 import { HealthProvider } from "@/state/health"
@@ -24,9 +25,10 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route element={<Gate />}>
-            <Route index element={<DashboardPage />} />
+            <Route index element={<ProtocolCheckPage />} />
             <Route path="scheduler" element={<SchedulerPage />} />
             <Route path="precheck" element={<PrecheckPage />} />
+            <Route path="help" element={<HelpPage />} />
           </Route>
         </Routes>
       </BrowserRouter>

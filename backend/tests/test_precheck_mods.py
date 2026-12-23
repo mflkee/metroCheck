@@ -94,7 +94,6 @@ def test_rule_modification_accepts_full_name_from_protocol():
             "mods": ["150TG", "150TGR"],
             "notation": "Метран-150",
         }},
-        profile="full",
     )
     assert rule_modification(
         {"row": 2, "ot": "32854-13", "modification": "Метран-150TG"}, ctx) == []
@@ -120,7 +119,6 @@ def test_rule_modification_suggests_name_used_in_file():
     ctx = Context(
         types={"10135-15": {"mods": ["МП2-У", "МП3-У", "МП4-У"]}},
         mod_usage={("10135-15", norm_text("МП3-У")): 3},
-        profile="full",
     )
     issues = rule_modification(
         {"row": 2, "ot": "10135-15", "modification": "МП9-У"}, ctx)
@@ -130,7 +128,7 @@ def test_rule_modification_suggests_name_used_in_file():
 
 
 def test_rule_modification_silent_for_known_name():
-    ctx = Context(types={"10135-15": {"mods": ["МП3-У"]}}, profile="full")
+    ctx = Context(types={"10135-15": {"mods": ["МП3-У"]}})
     assert rule_modification(
         {"row": 2, "ot": "10135-15", "modification": "мп3-у"}, ctx) == []
 
@@ -156,7 +154,7 @@ def test_rule_ot_expired_renewed_has_own_level():
         "10135-15": {"title": "Манометры", "valid_to": "2030-04-01"},
     }
     ctx = Context(types=types, successors=build_successors(types),
-                  ot_expired="warning", ot_expired_renewed="error", profile="mvp")
+                  ot_expired="warning", ot_expired_renewed="error")
     issues = rule_ot({
         "row": 2, "ot": "10135-00", "vrf_date": "2026-06-01", "year_built": "2026",
     }, ctx)
@@ -167,7 +165,7 @@ def test_rule_ot_expired_renewed_has_own_level():
 def test_rule_ot_expired_without_successor_uses_base_level():
     types = {"22234-01": {"title": "Манометры", "valid_to": "2011-01-01"}}
     ctx = Context(types=types, successors=build_successors(types),
-                  ot_expired="warning", ot_expired_renewed="error", profile="mvp")
+                  ot_expired="warning", ot_expired_renewed="error")
     issues = rule_ot({"row": 2, "ot": "22234-01", "vrf_date": "2026-06-01"}, ctx)
     expired = [i for i in issues if i.rule == "ОТ не действует"]
     assert expired and expired[0].level == WARNING
@@ -179,7 +177,7 @@ def test_rule_ot_expired_points_to_new_type():
         "10135-15": {"title": "Манометры", "valid_to": "2030-04-01"},
     }
     ctx = Context(types=types, successors=build_successors(types),
-                  ot_expired="warning", profile="mvp")
+                  ot_expired="warning")
     issues = rule_ot({"row": 2, "ot": "10135-00", "vrf_date": "2026-06-01"}, ctx)
     expired = [i for i in issues if i.rule == "ОТ не действует"]
     assert len(expired) == 1
@@ -188,23 +186,15 @@ def test_rule_ot_expired_points_to_new_type():
     assert "10135-15" in expired[0].hint
 
 
-def test_rule_ot_missing_offline_is_warning():
-    """Без догрузки нельзя утверждать, что типа нет в АРШИН."""
-    ctx = Context(types={}, online=False, profile="full")
-    issues = rule_ot({"row": 2, "ot": "60967-15", "vrf_date": "2026-06-01"}, ctx)
-    assert issues and issues[0].level == WARNING
-    assert "не проверялся" in issues[0].message
-
-
 def test_rule_ot_failed_download_is_warning():
-    ctx = Context(types={}, reference_failed={"60967-15"}, profile="full")
+    ctx = Context(types={}, reference_failed={"60967-15"})
     issues = rule_ot({"row": 2, "ot": "60967-15", "vrf_date": "2026-06-01"}, ctx)
     assert issues and issues[0].level == WARNING
     assert "Не удалось загрузить" in issues[0].message
 
 
 def test_rule_ot_not_found_is_error():
-    ctx = Context(types={}, reference_not_found={"60967-15"}, profile="full")
+    ctx = Context(types={}, reference_not_found={"60967-15"})
     issues = rule_ot({"row": 2, "ot": "60967-15", "vrf_date": "2026-06-01"}, ctx)
     assert issues and issues[0].level == ERROR
     assert "нет в реестре АРШИН" in issues[0].message

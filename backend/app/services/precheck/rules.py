@@ -1,8 +1,9 @@
 """Правила проверки пачки перед загрузкой в АРШИН.
 
 Правило — функция(record, ctx) -> list[Issue]. Набор расширяется добавлением функции
-в RULES; профиль `mvp` содержит базовые проверки: обязательные поля (включая
-условия среды и поверителя), МПИ, ОТ, методика, календарь и сверка с АРШИН.
+в RULES. Все правила выполняются всегда: отдельного «упрощённого» режима нет,
+обязательные поля, условия среды, МПИ, ОТ, методика, модификации, даты, дубли и
+сверка с АРШИН проверяются в каждом запуске.
 """
 
 from __future__ import annotations
@@ -89,9 +90,7 @@ class Context:
     # нерабочие дни по производственному календарю: iso-дата → описание
     nonworking_days: dict[str, str] = field(default_factory=dict)
     calendar_failed_years: set[int] = field(default_factory=set)
-    profile: str = "mvp"
-    # проверяли ли справочник онлайн и что именно не получилось загрузить
-    online: bool = True
+    # что именно не получилось загрузить из справочника АРШИН
     reference_failed: set[str] = field(default_factory=set)
     reference_not_found: set[str] = field(default_factory=set)
     mpi_mode: str = "any"
@@ -246,11 +245,7 @@ def rule_ot(r: dict, ctx: Context) -> list[Issue]:
         return out
     card = ctx.types.get(ot)
     if card is None:
-        if not ctx.online:
-            out.append(Issue(r["row"], "ОТ", WARNING, "ОТ не проверен",
-                             f"Тип СИ {ot} не проверялся по АРШИН: догрузка выключена.",
-                             "включите «догружать новые типы СИ из АРШИН» и проверьте снова"))
-        elif ot in ctx.reference_failed:
+        if ot in ctx.reference_failed:
             out.append(Issue(r["row"], "ОТ", WARNING, "ОТ не проверен",
                              f"Не удалось загрузить тип СИ {ot} из АРШИН (сеть или лимит).",
                              "нажмите «Обновить справочник» для этого ОТ и проверьте снова"))
@@ -899,14 +894,6 @@ RULES = [rule_required, rule_means, rule_ot, rule_mpi, rule_reverify, rule_metho
          rule_published, rule_arshin_existing, rule_modification, rule_dates,
          rule_holiday, rule_duplicates, rule_dragfill, rule_conditions]
 
-PROFILES: dict[str, tuple] = {
-    # Методика добавлена в базовый профиль: смена редакции в описании типа — тот самый
-    # случай, когда старая методика уходит в АРШИН без предупреждения.
-    "mvp": (rule_required, rule_means, rule_ot, rule_mpi, rule_method, rule_reverify,
-            rule_published, rule_arshin_existing, rule_holiday),
-    "full": tuple(RULES),
-}
-
 
 # ------------------------------------------------ проверки уровня файла
 TYPE_WORDS = [
@@ -969,7 +956,7 @@ def check_ciphers(records: list[dict], allowed: set[str]) -> list[Issue]:
 
 
 def run(records: list[dict], ctx: Context) -> list[Issue]:
-    """Прогнать правила профиля по записям."""
+    """Прогнать все правила проверки по записям."""
     ctx.batch_index = {}
     ctx.mod_usage = {}
     for r in records:
@@ -984,7 +971,7 @@ def run(records: list[dict], ctx: Context) -> list[Issue]:
             ctx.mod_usage[mod_key_pair] = ctx.mod_usage.get(mod_key_pair, 0) + 1
     issues: list[Issue] = []
     for r in records:
-        for rule in PROFILES.get(ctx.profile, PROFILES["full"]):
+        for rule in RULES:
             try:
                 issues.extend(rule(r, ctx) or [])
             except Exception as exc:  # noqa: BLE001

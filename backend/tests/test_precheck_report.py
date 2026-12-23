@@ -40,11 +40,22 @@ def test_object_stats_empty_without_column():
     assert _object_stats(parsed, []) == []
 
 
+def test_report_says_full_check():
+    files = [{"name": "август.xlsx", "sheet": "Данные", "rows": 1,
+              "errors": 0, "warnings": 0}]
+    data = build_report(files, [])
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        text = "".join(z.read(n).decode("utf-8", "ignore")
+                       for n in z.namelist() if n.endswith(".xml"))
+    assert "полная проверка" in text
+    assert "профиль" not in text.lower()
+
+
 def test_report_contains_objects_section():
     files = [{"name": "август.xlsx", "sheet": "Данные", "rows": 3,
               "errors": 1, "warnings": 2}]
     objects = _object_stats(_parsed(), _issues())
-    data = build_report(files, _issues(), "full", objects=objects)
+    data = build_report(files, _issues(), objects=objects)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         text = "".join(z.read(n).decode("utf-8", "ignore")
                        for n in z.namelist() if n.endswith(".xml"))

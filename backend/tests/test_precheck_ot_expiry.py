@@ -19,7 +19,6 @@ def _issues(year_built: str) -> list[rules.Issue]:
     types = {"21969-06": _card("21969-06", "2011-11-01")}
     ctx = rules.Context(
         types=types,
-        online=True,
         ot_expired="error",
         today="2026-12-01",
         successors=rules.build_successors(types),

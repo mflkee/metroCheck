@@ -58,7 +58,7 @@ class PrecheckRun(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
     user: Mapped[str | None] = mapped_column(String(255), index=True)
-    profile: Mapped[str] = mapped_column(String(16), default="mvp")
+    profile: Mapped[str] = mapped_column(String(16), default="full")
     files: Mapped[list | None] = mapped_column(JSONB)
     # снимок результата: issues, skipped, reference, calendar, objects
     details: Mapped[dict | None] = mapped_column(JSONB)

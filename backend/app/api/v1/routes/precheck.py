@@ -72,7 +72,6 @@ class RunObjectInfo(BaseModel):
 
 class RunResponse(BaseModel):
     run_id: int
-    profile: str
     files: list[RunFileInfo]
     skipped: list[str] = []
     totals: RunTotals
@@ -87,7 +86,6 @@ class RunHistoryItem(BaseModel):
     id: int
     created_at: str
     user: str | None
-    profile: str
     rows: int
     errors: int
     warnings: int
@@ -122,7 +120,6 @@ def _history_fields(run: PrecheckRun) -> dict:
         "id": run.id,
         "created_at": fmt_msk(run.created_at),
         "user": run.user,
-        "profile": run.profile,
         "rows": run.rows,
         "errors": run.errors,
         "warnings": run.warnings,
@@ -135,22 +132,17 @@ def _history_fields(run: PrecheckRun) -> dict:
 @router.post("/run", response_model=RunResponse)
 async def run_check(
     files: list[UploadFile] = File(..., description="пачки .xlsm/.xlsx и/или XML"),
-    profile: str = Form("mvp"),
-    online: bool = Form(True),
     db: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ) -> RunResponse:
-    """Проверить загруженные файлы и вернуть сводку (отчёт — по report_url)."""
-    if profile not in ("mvp", "full"):
-        raise HTTPException(status_code=400, detail="profile должен быть mvp или full")
+    """Проверить загруженные файлы по полному набору правил."""
     payload: list[tuple[str, bytes]] = []
     for upload in files:
         data = await upload.read()
         payload.append((upload.filename or "без имени", data))
     try:
         result = await run_precheck(
-            db, payload, profile=profile, online=online,
-            user=user.get("email") or user.get("username"),
+            db, payload, user=user.get("email") or user.get("username"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

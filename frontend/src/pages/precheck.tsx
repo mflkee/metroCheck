@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { Download, FileCheck2, Loader2, RefreshCw, Trash2, Upload } from "lucide-react"
 import { toast } from "sonner"
 import { PageHeader } from "@/components/ui/page-header"
+import { EmptyState } from "@/components/ui/empty-state"
+import { HelpLink } from "@/components/layout/help-link"
 import { TONE_TEXT, ToneBadge, type Tone } from "@/components/tone-badge"
 import { Select, type SelectOption } from "@/components/ui/select"
 import {
@@ -17,10 +19,6 @@ function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} Б`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} КБ`
   return `${(bytes / 1024 / 1024).toFixed(1)} МБ`
-}
-
-function profileLabel(profile: string): string {
-  return profile === "mvp" ? "базовый" : "полный"
 }
 
 const LEVEL_LABEL: Record<string, string> = {
@@ -61,7 +59,7 @@ function IssuePanel({ issues, title = "Замечания" }: { issues: api.Prec
   ]
 
   return (
-    <div className="mt-3 space-y-2">
+    <div className="mt-4 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-ink">{title}</h4>
         <Select
@@ -126,10 +124,39 @@ function IssuePanel({ issues, title = "Замечания" }: { issues: api.Prec
   )
 }
 
+function FileSummaryTable({ files }: { files: api.PrecheckFileInfo[] }) {
+  return (
+    <table className="mt-3 w-full text-sm">
+      <thead className="text-left text-steel">
+        <tr>
+          <th className="py-1">Файл</th>
+          <th className="py-1">Лист</th>
+          <th className="py-1 text-right">Записей</th>
+          <th className="py-1 text-right">Ошибок</th>
+          <th className="py-1 text-right">Предупр.</th>
+        </tr>
+      </thead>
+      <tbody>
+        {files.map((file) => (
+          <tr className="border-t border-line" key={file.name}>
+            <td className="py-1 text-ink">{file.name}</td>
+            <td className="py-1 text-steel">{file.sheet}</td>
+            <td className="py-1 text-right">{file.rows}</td>
+            <td className={"py-1 text-right " + (file.errors ? TONE_TEXT.red : "text-steel")}>
+              {file.errors}
+            </td>
+            <td className={"py-1 text-right " + (file.warnings ? TONE_TEXT.amber : "text-steel")}>
+              {file.warnings}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
 export function PrecheckPage() {
   const [files, setFiles] = useState<File[]>([])
-  const [profile, setProfile] = useState<"mvp" | "full">("mvp")
-  const [online, setOnline] = useState(true)
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<api.PrecheckRunResult | null>(null)
   const [runs, setRuns] = useState<api.PrecheckRunItem[]>([])
@@ -173,11 +200,11 @@ export function PrecheckPage() {
     for (const file of Array.from(list)) {
       const name = file.name.toLowerCase()
       if (name.endsWith(".xls")) {
-        bad.push(`${file.name} — старый формат .xls, сохраните как .xlsm или .xlsx`)
+        bad.push(`${file.name}: старый формат .xls, сохраните как .xlsm или .xlsx`)
         continue
       }
       if (!/\.(xlsm|xlsx|xml)$/.test(name)) {
-        bad.push(`${file.name} — нужен .xlsm, .xlsx или .xml`)
+        bad.push(`${file.name}: нужен .xlsm, .xlsx или .xml`)
         continue
       }
       if (!next.some((f) => f.name === file.name && f.size === file.size)) next.push(file)
@@ -196,14 +223,14 @@ export function PrecheckPage() {
     setRunning(true)
     setResult(null)
     try {
-      const data = await api.runPrecheck(files, { profile, online })
+      const data = await api.runPrecheck(files)
       setResult(data)
       toast.success(
         data.totals.errors > 0
           ? `Найдено ошибок: ${data.totals.errors}`
           : data.totals.warnings > 0
             ? `Предупреждений: ${data.totals.warnings}`
-            : "Замечаний нет — пачка прошла проверку",
+            : "Замечаний нет, пачка прошла проверку",
       )
       void loadHistory()
     } catch (error) {
@@ -292,16 +319,17 @@ export function PrecheckPage() {
   return (
     <div className="space-y-6">
       <PageHeader
+        action={<HelpLink />}
         title="Перед АРШИНом"
-        description="Проверка пачки перед загрузкой: обязательные поля и условия среды, МПИ, тип СИ, имя файла, XML-схема"
+        description="Проверка готовой пачки Excel или XML перед загрузкой в АРШИН. Выполняется всегда по полному набору правил, справочник типов СИ догружается из АРШИН автоматически."
       />
 
       <div className="grid gap-4 lg:grid-cols-3">
         <section className="section-card lg:col-span-2">
           <h3 className="text-lg font-semibold text-ink">Файлы пачки</h3>
           <p className="mt-1 text-sm text-steel">
-            Перетащите файлы или выберите их вручную. Можно загрузить пачку (.xlsm) и её XML
-            вместе — тогда проверится и состав.
+            Подходят .xlsm, .xlsx и .xml. Можно загрузить пачку и XML вместе: так проверится и
+            состав файла.
           </p>
 
           <div
@@ -323,13 +351,13 @@ export function PrecheckPage() {
           >
             <Upload className="h-6 w-6 text-steel" />
             <p className="text-sm text-steel">
-              Перетащите сюда файлы или{" "}
+              Перетащите файлы сюда или{" "}
               <button
                 className={TONE_TEXT.green + " underline"}
                 type="button"
                 onClick={() => inputRef.current?.click()}
               >
-                выберите
+                выберите на компьютере
               </button>
             </p>
             <input
@@ -383,7 +411,7 @@ export function PrecheckPage() {
             </div>
           ) : (
             <p className="mt-3 text-sm text-steel">
-              Файлы не выбраны. Перетащите пачку в рамку выше или нажмите «выберите».
+              Файлы пока не выбраны. Перетащите пачку в рамку выше или нажмите «выберите».
             </p>
           )}
 
@@ -395,25 +423,10 @@ export function PrecheckPage() {
             </div>
           )}
 
-          <div className="mt-4 flex flex-wrap items-center gap-4">
-            <label className="flex items-center gap-2 text-sm text-steel">
-              <input
-                checked={online}
-                className="h-4 w-4"
-                type="checkbox"
-                onChange={(event) => setOnline(event.target.checked)}
-              />
-              догружать новые типы СИ из АРШИН
-            </label>
-            <label className="flex items-center gap-2 text-sm text-steel">
-              <input
-                checked={profile === "full"}
-                className="h-4 w-4"
-                type="checkbox"
-                onChange={(event) => setProfile(event.target.checked ? "full" : "mvp")}
-              />
-              полный набор проверок
-            </label>
+          <div className="mt-4 rounded-lg border border-line bg-[var(--surface-2)] p-3 text-sm text-steel">
+            Проверяется всё сразу: обязательные поля и условия среды, ОТ, МПИ, методика,
+            модификация, даты и календарь, дубли, сверка с уже опубликованными данными АРШИН.
+            Настраивать ничего не нужно.
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2">
@@ -429,7 +442,7 @@ export function PrecheckPage() {
                 </>
               ) : (
                 <>
-                  <FileCheck2 className="mr-2 h-4 w-4" /> Проверить
+                  <FileCheck2 className="mr-2 h-4 w-4" /> Проверить пачку
                 </>
               )}
             </button>
@@ -445,51 +458,67 @@ export function PrecheckPage() {
           </div>
         </section>
 
-        <section className="section-card">
-          <h3 className="text-lg font-semibold text-ink">Справочник типов СИ</h3>
+        <section className="section-card self-start">
+          <h3 className="text-lg font-semibold text-ink">Справочник АРШИН</h3>
           <p className="mt-1 text-sm text-steel">
             {reference
               ? `${reference.types} типов · ${reference.mpi} интервалов · ${reference.meth} методик · ${reference.mods} модификаций`
               : "загрузка…"}
           </p>
           <p className="mt-2 text-xs text-steel">
-            Типы, МПИ и методики пополняются автоматически при проверке (если включена
-            догрузка). Модификации берутся из описаний типов (PDF) — их можно пересобрать
-            вручную по списку ОТ.
+            Типы СИ, МПИ, методики и описания типов догружаются из АРШИН автоматически при
+            каждой проверке. Ниже ручное обновление нужно только в редких случаях.
           </p>
-          <textarea
-            className="form-input mt-3 h-24 w-full"
-            placeholder="32854-13, 10135-15, 25913-08…"
-            value={ots}
-            onChange={(event) => setOts(event.target.value)}
-          />
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button
-              className="btn-secondary btn-sm"
-              disabled={syncing}
-              type="button"
-              onClick={syncReference}
-            >
-              <RefreshCw className={(syncing ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
-              Обновить справочник
-            </button>
-            <button
-              className="btn-secondary btn-sm"
-              disabled={syncingMods}
-              type="button"
-              onClick={syncMods}
-            >
-              <RefreshCw className={(syncingMods ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
-              Обновить модификации
-            </button>
-          </div>
+          <details className="mt-3 rounded-lg border border-line p-3 text-sm">
+            <summary className="cursor-pointer font-medium text-ink">
+              Обновить справочник вручную
+            </summary>
+            <p className="mt-2 text-xs text-steel">
+              Впишите номера ОТ через запятую или с новой строки.
+            </p>
+            <textarea
+              className="form-input mt-2 h-24 w-full"
+              placeholder="32854-13, 10135-15…"
+              value={ots}
+              onChange={(event) => setOts(event.target.value)}
+            />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                className="btn-secondary btn-sm"
+                disabled={syncing}
+                type="button"
+                onClick={syncReference}
+              >
+                <RefreshCw className={(syncing ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
+                Обновить справочник
+              </button>
+              <button
+                className="btn-secondary btn-sm"
+                disabled={syncingMods}
+                type="button"
+                onClick={syncMods}
+              >
+                <RefreshCw className={(syncingMods ? "animate-spin " : "") + "mr-2 h-4 w-4"} />
+                Обновить модификации
+              </button>
+            </div>
+          </details>
         </section>
       </div>
 
       {result && (
         <section className="section-card">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-lg font-semibold text-ink">Результат проверки</h3>
+            <div>
+              <h3 className="text-lg font-semibold text-ink">Результат проверки</h3>
+              <p className="mt-1 text-sm text-steel">
+                {result.totals.errors > 0
+                  ? "Есть ошибки: с такой пачкой загрузка в АРШИН не пройдёт."
+                  : result.totals.warnings > 0
+                    ? "Ошибок нет, но есть предупреждения: посмотрите их перед загрузкой."
+                    : "Замечаний нет: пачка готова к загрузке в АРШИН."}
+              </p>
+            </div>
             <div className="flex items-center gap-2 text-sm">
               <ToneBadge tone="blue">записей: {result.totals.rows}</ToneBadge>
               <ToneBadge tone={result.totals.errors > 0 ? "red" : "green"}>
@@ -501,34 +530,7 @@ export function PrecheckPage() {
             </div>
           </div>
 
-          <table className="mt-3 w-full text-sm">
-            <thead className="text-left text-steel">
-              <tr>
-                <th className="py-1">Файл</th>
-                <th className="py-1">Лист</th>
-                <th className="py-1 text-right">Записей</th>
-                <th className="py-1 text-right">Ошибок</th>
-                <th className="py-1 text-right">Предупр.</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.files.map((file) => (
-                <tr className="border-t border-line" key={file.name}>
-                  <td className="py-1 text-ink">{file.name}</td>
-                  <td className="py-1 text-steel">{file.sheet}</td>
-                  <td className="py-1 text-right">{file.rows}</td>
-                  <td className={"py-1 text-right " + (file.errors ? TONE_TEXT.red : "text-steel")}>
-                    {file.errors}
-                  </td>
-                  <td
-                    className={"py-1 text-right " + (file.warnings ? TONE_TEXT.amber : "text-steel")}
-                  >
-                    {file.warnings}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <FileSummaryTable files={result.files} />
 
           {result.issues && result.issues.length > 0 && <IssuePanel issues={result.issues} />}
 
@@ -574,10 +576,9 @@ export function PrecheckPage() {
                 (result.calendar.failed_years.length ? "text-[var(--warning)]" : "text-steel")
               }
             >
-              Производственный календарь:{" "}
-              {result.calendar.checked ? "проверен" : "не проверялся"}
+              Производственный календарь: проверен
               {result.calendar.nonworking_dates > 0
-                ? `, нерабочих дат — ${result.calendar.nonworking_dates}`
+                ? `, нерабочих дат: ${result.calendar.nonworking_dates}`
                 : ""}
               {result.calendar.failed_years.length > 0
                 ? `; нет данных на ${result.calendar.failed_years.join(", ")}`
@@ -604,8 +605,8 @@ export function PrecheckPage() {
           <div>
             <h3 className="text-lg font-semibold text-ink">История проверок</h3>
             <p className="mt-1 text-sm text-steel">
-              Проверки из базы: кто запускал, какие файлы и что нашли. Детали сохраняются
-              в базе и остаются доступными дольше отчёта.
+              Все проверки сохраняются в базе: кто запускал, какие файлы проверялись и что
+              нашли. Откройте «Подробнее», чтобы посмотреть замечания.
             </p>
           </div>
           <Select
@@ -619,7 +620,11 @@ export function PrecheckPage() {
         </div>
 
         {runs.length === 0 ? (
-          <p className="mt-2 text-sm text-steel">Пока пусто — проверок ещё не было.</p>
+          <EmptyState
+            description="Загрузите пачку выше и нажмите «Проверить пачку»."
+            icon={<FileCheck2 className="size-7" />}
+            title="Проверок ещё не было"
+          />
         ) : (
           <div className="mt-3 overflow-x-auto">
             <table className="w-full text-sm">
@@ -627,7 +632,6 @@ export function PrecheckPage() {
                 <tr>
                   <th className="py-1">Когда</th>
                   <th className="py-1">Кто</th>
-                  <th className="py-1">Профиль</th>
                   <th className="py-1">Файлы</th>
                   <th className="py-1 text-right">Записей</th>
                   <th className="py-1 text-right">Ошибок</th>
@@ -640,8 +644,7 @@ export function PrecheckPage() {
                   <tr className="border-t border-line" key={run.id}>
                     <td className="py-1 whitespace-nowrap text-ink">{run.created_at}</td>
                     <td className="py-1 text-steel">{run.user ?? "—"}</td>
-                    <td className="py-1 text-steel">{profileLabel(run.profile)}</td>
-                    <td className="max-w-[280px] py-1 text-steel">
+                    <td className="max-w-[320px] py-1 text-steel">
                       {run.files && run.files.length > 0 ? (
                         <span
                           className="block truncate"
@@ -704,7 +707,7 @@ export function PrecheckPage() {
               <DialogHeader>
                 <DialogTitle>Проверка от {detail.created_at}</DialogTitle>
                 <DialogDescription>
-                  {detail.user ?? "без пользователя"} · профиль: {profileLabel(detail.profile)}
+                  Запустил: {detail.user ?? "не указан"}
                 </DialogDescription>
               </DialogHeader>
 
@@ -729,48 +732,12 @@ export function PrecheckPage() {
                 )}
               </div>
 
-              {detail.files.length > 0 && (
-                <table className="w-full text-sm">
-                  <thead className="text-left text-steel">
-                    <tr>
-                      <th className="py-1">Файл</th>
-                      <th className="py-1">Лист</th>
-                      <th className="py-1 text-right">Записей</th>
-                      <th className="py-1 text-right">Ошибок</th>
-                      <th className="py-1 text-right">Предупр.</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {detail.files.map((file) => (
-                      <tr className="border-t border-line" key={file.name}>
-                        <td className="py-1 text-ink">{file.name}</td>
-                        <td className="py-1 text-steel">{file.sheet}</td>
-                        <td className="py-1 text-right">{file.rows}</td>
-                        <td
-                          className={
-                            "py-1 text-right " + (file.errors ? TONE_TEXT.red : "text-steel")
-                          }
-                        >
-                          {file.errors}
-                        </td>
-                        <td
-                          className={
-                            "py-1 text-right " +
-                            (file.warnings ? TONE_TEXT.amber : "text-steel")
-                          }
-                        >
-                          {file.warnings}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
+              {detail.files.length > 0 && <FileSummaryTable files={detail.files} />}
 
               {!detail.has_details ? (
                 <p className="rounded-lg border border-line p-3 text-sm text-steel">
                   Детали этой проверки не сохранены: она выполнена до появления истории
-                  замечаний в базе. Доступен только отчёт (если ещё не удалён).
+                  замечаний в базе. Доступен только отчёт, если он ещё не удалён.
                 </p>
               ) : (
                 <IssuePanel issues={detail.issues} title="Замечания проверки" />
@@ -778,8 +745,7 @@ export function PrecheckPage() {
 
               {detail.calendar && (
                 <p className="text-sm text-steel">
-                  Производственный календарь:{" "}
-                  {detail.calendar.checked ? "проверен" : "не проверялся"}
+                  Производственный календарь: проверен
                   {detail.calendar.failed_years.length > 0
                     ? `; нет данных на ${detail.calendar.failed_years.join(", ")}`
                     : ""}
