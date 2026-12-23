@@ -11,7 +11,7 @@ import asyncio
 from datetime import datetime
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -76,6 +76,16 @@ class ArshinApi:
         general.setdefault("title", items[0].get("title"))
         general.setdefault("notation", items[0].get("notation"))
         return card
+
+    async def find_by_title(
+        self, client: httpx.AsyncClient, title: str, notation: str,
+    ) -> list[dict]:
+        """Найти в АРШИН типы с тем же наименованием и обозначением."""
+        if not title or not notation:
+            return []
+        found = await self._get(
+            client, "mit", {"title": title, "notation": notation, "rows": 50})
+        return (found.get("result") or {}).get("items") or []
 
 
 def _notation(value: object) -> str | None:
@@ -264,6 +274,67 @@ async def ensure_types(
     stats["not_found_ots"] = synced.get("not_found_ots", [])
     stats["error_ots"] = synced.get("error_ots", [])
     return await load_types(session, ots), stats
+
+
+async def load_family(session: AsyncSession, ots: list[str]) -> dict[str, dict]:
+    """Загрузить из базы все типы той же основы, что и ОТ из пачки.
+
+    Нужно для подсказок о переутверждении и для проверки, что тип утверждён
+    не позже года выпуска прибора.
+    """
+    bases = sorted({ot.split("-", 1)[0] for ot in ots if "-" in ot})
+    if not bases:
+        return {}
+    rows = (await session.execute(
+        select(ArshinType.ot).where(
+            or_(*[ArshinType.ot.like(f"{base}-%") for base in bases]))
+    )).scalars()
+    family_ots = sorted({str(ot) for ot in rows} - set(ots))
+    if not family_ots:
+        return {}
+    return await load_types(session, family_ots)
+
+
+async def discover_family(
+    session: AsyncSession,
+    cards: dict[str, dict],
+    ots: set[str],
+    limit: int = 12,
+) -> dict[str, dict]:
+    """Дозагрузить из АРШИН типы-родственники по наименованию и обозначению.
+
+    Это нужно, только если в базе ещё нет нового/старого ОТ того же типа.
+    Возвращает минимальные карточки (ОТ, название, обозначение, срок действия).
+    """
+    todo = [ot for ot in sorted(ots) if ot in cards][:limit]
+    if not todo:
+        return {}
+    api = ArshinApi()
+    out: dict[str, dict] = {}
+    async with httpx.AsyncClient(headers={"User-Agent": "metroCheck-precheck/1.0"}) as client:
+        for ot in todo:
+            card = cards.get(ot) or {}
+            try:
+                items = await api.find_by_title(
+                    client, str(card.get("title") or ""), str(card.get("notation") or ""))
+            except httpx.HTTPError:
+                continue
+            for item in items:
+                number = str(item.get("number") or "").strip()
+                if not number or number in cards or number in out:
+                    continue
+                out[number] = {
+                    "ot": number,
+                    "title": item.get("title"),
+                    "notation": item.get("notation"),
+                    "valid_to": iso(item.get("valid_to")),
+                    "updated_at": None,
+                    "mpi": [],
+                    "meth": [],
+                    "mods": [],
+                    "aliases": [],
+                }
+    return out
 
 
 async def lookup_types(session: AsyncSession, ots: list[str]) -> list[dict]:

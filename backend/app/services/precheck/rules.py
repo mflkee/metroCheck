@@ -93,7 +93,7 @@ class Context:
     # что именно не получилось загрузить из справочника АРШИН
     reference_failed: set[str] = field(default_factory=set)
     reference_not_found: set[str] = field(default_factory=set)
-    mpi_mode: str = "any"
+    mpi_mode: str = "strict"
     ot_expired: str = "warning"
     ot_expired_renewed: str = ""
     allowed_ciphers: set[str] = field(default_factory=set)
@@ -103,6 +103,8 @@ class Context:
     mod_usage: dict[tuple[str, str], int] = field(default_factory=dict)
     # ОТ → более позднее утверждение того же типа (переутверждение)
     successors: dict[str, tuple[str, str]] = field(default_factory=dict)
+    # ОТ → предыдущие утверждения того же типа (для проверки года выпуска)
+    predecessors: dict[str, list[dict]] = field(default_factory=dict)
 
 
 # --------------------------------------------------------------- правила
@@ -174,6 +176,22 @@ def _parse_year_built(value: object) -> tuple[int, int | None, int | None] | Non
     return None
 
 
+def manufactured_year(value: object) -> int | None:
+    """Год изготовления из значения колонки «Год выпуска»."""
+    parts = _parse_year_built(value)
+    return parts[0] if parts else None
+
+
+def ot_approval_year(ot: str, today: str | None = None) -> int | None:
+    """Год утверждения типа из номера ОТ вида «32854-13» (2013)."""
+    match = re.match(r"^\d+-(\d{2})$", (ot or "").strip())
+    if not match:
+        return None
+    yy = int(match.group(1))
+    current = int(today[:4]) if today and str(today)[:4].isdigit() else date.today().year
+    return 2000 + yy if yy <= current % 100 + 1 else 1900 + yy
+
+
 def _manufactured_before(year_built: object, valid_to: str) -> bool | None:
     """True — СИ изготовлено до окончания действия типа; False — после.
 
@@ -238,6 +256,93 @@ def rule_means(r: dict, ctx: Context) -> list[Issue]:
     return out
 
 
+_MONTHS_GENITIVE = {
+    "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
+    "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11,
+    "декабря": 12,
+}
+
+
+def _compare_made(cut: date, prep: str, year_built: object) -> bool | None:
+    parts = _parse_year_built(year_built)
+    if not parts:
+        return None
+    made_year, made_month, made_day = parts
+    if made_year != cut.year:
+        if made_year < cut.year:
+            return prep == "до"
+        return prep in ("с", "после")
+    if made_month and made_day:
+        try:
+            made = date(made_year, made_month, made_day)
+        except ValueError:
+            return None
+        if prep == "до":
+            return made < cut
+        if prep == "с":
+            return made >= cut
+        return made > cut
+    if made_month:
+        if made_month < cut.month:
+            return prep == "до"
+        if made_month > cut.month:
+            return prep in ("с", "после")
+    return None
+
+
+def _predecessor_for_year(predecessors: list[dict], year: int) -> dict | None:
+    fitting: list[dict] = []
+    for item in predecessors:
+        prev_year = item.get("approval_year")
+        if prev_year and year < prev_year:
+            continue
+        valid_to = item.get("valid_to")
+        if valid_to:
+            try:
+                expiry = date.fromisoformat(str(valid_to)[:10])
+            except ValueError:
+                expiry = None
+            if expiry and year > expiry.year:
+                continue
+        fitting.append(item)
+    return fitting[0] if fitting else None
+
+
+def _approval_year_issue(r: dict, ctx: Context, ot: str, card: dict) -> Issue | None:
+    """Проверить, что тип утверждён не позже года выпуска прибора."""
+    year = manufactured_year(r.get("year_built"))
+    approval_year = ot_approval_year(ot, ctx.today)
+    if not year or not approval_year or year >= approval_year:
+        return None
+    prev = _predecessor_for_year(ctx.predecessors.get(ot, []), year)
+    advice = ""
+    if prev:
+        prev_ot = prev.get("ot")
+        prev_valid = prev.get("valid_to")
+        advice = f" Для приборов {year} года выпуска обычно применяется предыдущий ОТ {prev_ot}"
+        if prev_valid:
+            advice += f" (действовал до {ru_date(prev_valid)})"
+        advice += "."
+        hint = (
+            f"проверьте ОТ: для ранее выпущенных СИ обычно используется {prev_ot}; "
+            f"если новое описание типа распространяется на них, оставьте {ot}"
+        )
+    else:
+        hint = (
+            "проверьте, распространяется ли новое описание типа на ранее выпущенные СИ; "
+            "если нет, укажите ОТ, действовавший в год выпуска прибора"
+        )
+    return Issue(
+        r["row"],
+        "ОТ",
+        WARNING,
+        "ОТ не соответствует году выпуска",
+        f"СИ изготовлено в {r.get('year_built')}, а тип {ot} утверждён в {approval_year}."
+        f"{advice} Проверьте, распространяется ли новое описание типа на ранее выпущенные СИ.",
+        hint,
+    )
+
+
 def rule_ot(r: dict, ctx: Context) -> list[Issue]:
     out: list[Issue] = []
     ot = (r.get("ot") or "").strip()
@@ -265,6 +370,7 @@ def rule_ot(r: dict, ctx: Context) -> list[Issue]:
         _manufactured_before(r.get("year_built"), valid_to)
         if expired and valid_to else None
     )
+    approval_issue = _approval_year_issue(r, ctx, ot, card)
 
     if card.get("title"):
         note = (
@@ -274,12 +380,19 @@ def rule_ot(r: dict, ctx: Context) -> list[Issue]:
         if expired and manufactured_before is True:
             note += (
                 f". Тип истёк {ru_date(valid_to)}, но СИ изготовлено "
-                f"в {r.get('year_built')} — до окончания действия типа"
+                f"в {r.get('year_built')} — до окончания действия типа, поверка под "
+                f"этим ОТ допустима"
             )
         out.append(Issue(r["row"], "ОТ", INFO, "ОТ распознан", note))
 
-    if not expired or manufactured_before is True:
+    if not expired:
+        if approval_issue:
+            out.append(approval_issue)
         return out
+    if manufactured_before is True:
+        return out
+    if approval_issue:
+        out.append(approval_issue)
 
     successor = ctx.successors.get(ot)
     policy = ctx.ot_expired
@@ -342,8 +455,8 @@ def build_successors(types: dict[str, dict]) -> dict[str, tuple[str, str]]:
     """Для каждого ОТ — более позднее утверждение того же типа.
 
     Номер типа СИ записывается как «номер-год утверждения» (10135-00, 10135-15):
-    одна и та же основа с другим годом означает переутверждение типа. Берём ближайшее
-    следующее утверждение, у которого срок действия позже.
+    одна и та же основа с другим годом означает переутверждение типа. Берём более
+    позднее утверждение с самым свежим сроком действия.
     """
     by_base: dict[str, list[tuple[str, str]]] = {}
     for ot, card in types.items():
@@ -355,31 +468,77 @@ def build_successors(types: dict[str, dict]) -> dict[str, tuple[str, str]]:
         for valid, ot in items:
             later = [(v, o) for v, o in items if v and v > valid]
             if later:
-                # отдаём (номер ОТ, действует до) — в таком порядке их и показываем
                 out[ot] = (later[0][1], later[0][0])
     return out
 
 
+def build_predecessors(types: dict[str, dict]) -> dict[str, list[dict]]:
+    """Для каждого ОТ — более ранние утверждения того же типа."""
+    by_base: dict[str, list[str]] = {}
+    for ot in types:
+        base = ot.split("-")[0]
+        by_base.setdefault(base, []).append(ot)
+    out: dict[str, list[dict]] = {}
+    for ot in types:
+        year = ot_approval_year(ot)
+        if year is None:
+            continue
+        items: list[dict] = []
+        for other in by_base.get(ot.split("-")[0], []):
+            if other == ot:
+                continue
+            other_year = ot_approval_year(other)
+            if other_year is None or other_year >= year:
+                continue
+            items.append({
+                "ot": other,
+                "approval_year": other_year,
+                "valid_to": (types.get(other) or {}).get("valid_to"),
+            })
+        items.sort(key=lambda item: item["approval_year"], reverse=True)
+        if items:
+            out[ot] = items
+    return out
+
+
 def _mpi_applies(mpi: dict, year_built: object) -> bool | None:
-    """Условие «изготовленных с/до <дата>» против года выпуска прибора."""
+    """Условие «изготовленных с/до/после <дата>» против года выпуска прибора."""
     param = (mpi.get("parameter") or "").lower()
     if not param or not year_built:
         return None
-    try:
-        year = int(str(year_built)[:4])
-    except (TypeError, ValueError):
-        return None
-    m = re.search(r"изготовленн\w*\s+(с|до|после)\s+(\d{1,2})\s+([а-я]+)\s+(\d{4})", param)
+    stems = r"(?:изготовленн\w*|выпущенн\w*|производств\w*)"
+    m = re.search(
+        stems + r"[^.;]{0,80}?\b(с|до|после)\s+(\d{1,2})\s+([а-яё]+)\s+(\d{4})", param)
     if m:
-        prep, cut = m.group(1), int(m.group(4))
-    else:
-        m = re.search(r"изготовленн\w*\s+(с|до|после)\s+(\d{4})-(\d{2})-(\d{2})", param)
-        if not m:
-            return None
-        prep, cut = m.group(1), int(m.group(2))
-    if year == cut:
-        return None
-    return year < cut if prep == "до" else year > cut
+        month = _MONTHS_GENITIVE.get(m.group(3))
+        if month:
+            try:
+                cut = date(int(m.group(4)), month, int(m.group(2)))
+            except ValueError:
+                cut = None
+            if cut:
+                return _compare_made(cut, m.group(1), year_built)
+    m = re.search(
+        stems + r"[^.;]{0,80}?\b(с|до|после)\s+(\d{4})-(\d{2})-(\d{2})", param)
+    if m:
+        try:
+            cut = date(int(m.group(2)), int(m.group(3)), int(m.group(4)))
+        except ValueError:
+            cut = None
+        if cut:
+            return _compare_made(cut, m.group(1), year_built)
+    m = re.search(stems + r"[^.;]{0,80}?\b(с|до|после)\s+(\d{4})\b", param)
+    if m:
+        # Для условия «до YYYY» без месяца считаем год целиком входящим
+        if m.group(1) == "до":
+            return _compare_made(date(int(m.group(2)) + 1, 1, 1), "до", year_built)
+        return _compare_made(date(int(m.group(2)), 1, 1), m.group(1), year_built)
+    m = re.match(r"^\s*(с|до|после)\s+(\d{4})\b", param)
+    if m:
+        if m.group(1) == "до":
+            return _compare_made(date(int(m.group(2)) + 1, 1, 1), "до", year_built)
+        return _compare_made(date(int(m.group(2)), 1, 1), m.group(1), year_built)
+    return None
 
 
 def rule_mpi(r: dict, ctx: Context) -> list[Issue]:

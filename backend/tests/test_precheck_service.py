@@ -79,7 +79,12 @@ async def test_run_precheck_always_uses_full_rules_and_loads_reference(
     async def fake_history(*args, **kwargs):
         return {}, {}
 
+    async def empty_family(*args, **kwargs):
+        return {}
+
     monkeypatch.setattr(service, "ensure_types", fake_ensure_types)
+    monkeypatch.setattr(service, "load_family", empty_family)
+    monkeypatch.setattr(service, "discover_family", empty_family)
     monkeypatch.setattr(service.production_calendar, "load_days", fake_load_days)
     monkeypatch.setattr(service, "_load_history", fake_history)
     monkeypatch.setattr(service, "_load_lk_published", empty)

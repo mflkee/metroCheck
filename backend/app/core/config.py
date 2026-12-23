@@ -57,7 +57,7 @@ class Settings(BaseSettings):
     # и смену методики поверки). 0 — не обновлять автоматически.
     PRECHECK_REFERENCE_TTL_DAYS: int = 3
     # any — допустим любой интервал из карточки типа; strict — отбор по году выпуска.
-    PRECHECK_MPI_MODE: str = "any"
+    PRECHECK_MPI_MODE: str = "strict"
     # Что делать, если срок действия утверждения типа истёк: error | warning | off.
     PRECHECK_OT_EXPIRED: str = "warning"
     # Отдельный уровень для случая, когда тип переутверждён (есть более поздний ОТ

@@ -91,3 +91,34 @@ async def test_lookup_types_returns_card_and_mods(monkeypatch):
     assert result[0]["mods"] == ["150TG"]
     assert result[1]["status"] == "not_found"
     assert session.committed is True
+
+
+async def test_discover_family_finds_sibling_type(monkeypatch):
+    class _SearchApi:
+        async def find_by_title(self, client, title, notation):
+            return [
+                {
+                    "number": "63211-16",
+                    "title": "Контроллеры программируемые логические",
+                    "notation": "АБАК ПЛК",
+                    "valid_to": "2030-08-25",
+                },
+                {
+                    "number": "63211-23",
+                    "title": "Контроллеры программируемые логические",
+                    "notation": "АБАК ПЛК",
+                    "valid_to": "2035-01-01",
+                },
+            ]
+
+    monkeypatch.setattr(reference, "ArshinApi", _SearchApi)
+    monkeypatch.setattr(reference.httpx, "AsyncClient", lambda *a, **kw: _Client())
+
+    cards = {"63211-23": {
+        "title": "Контроллеры программируемые логические",
+        "notation": "АБАК ПЛК",
+    }}
+    found = await reference.discover_family(_Session(), cards, {"63211-23"})
+
+    assert list(found) == ["63211-16"]
+    assert found["63211-16"]["valid_to"] == "2030-08-25"

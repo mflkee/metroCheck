@@ -18,7 +18,7 @@ from app.models.calibration import Calibration
 from app.models.precheck import PrecheckRun
 from app.services.precheck import calendar as production_calendar
 from app.services.precheck import loader, rules
-from app.services.precheck.reference import ensure_types
+from app.services.precheck.reference import discover_family, ensure_types, load_family
 from app.services.precheck.report import build_report
 from app.utils import msk_now
 
@@ -356,6 +356,26 @@ async def run_precheck(
 
     all_records = [r for f in parsed for r in f.records]
 
+    # Родственные типы (переутверждения) нужны для подсказок по старым/новым ОТ.
+    family = await load_family(session, ots)
+    need_family: set[str] = set()
+    for rec in all_records:
+        ot = (rec.get("ot") or "").strip()
+        card = types.get(ot)
+        if not card:
+            continue
+        vrf = str(rec.get("vrf_date") or today.isoformat())
+        valid_to = card.get("valid_to")
+        if valid_to and (valid_to < vrf or valid_to < today.isoformat()):
+            need_family.add(ot)
+        approval_year = rules.ot_approval_year(ot, today.isoformat())
+        year = rules.manufactured_year(rec.get("year_built"))
+        if approval_year and year and year < approval_year:
+            need_family.add(ot)
+    if need_family:
+        family.update(await discover_family(session, types, need_family))
+    all_types = {**family, **types}
+
     nonworking_days: dict[str, str] = {}
     calendar_failed_years: set[int] = set()
     check_dates: list[date] = []
@@ -382,7 +402,7 @@ async def run_precheck(
     )
 
     ctx = rules.Context(
-        types=types,
+        types=all_types,
         previous=previous,
         published=published,
         lk_published=lk_published,
@@ -399,7 +419,8 @@ async def run_precheck(
         ot_expired_renewed=settings.PRECHECK_OT_EXPIRED_RENEWED,
         allowed_ciphers={c.strip().upper() for c in settings.PRECHECK_CIPHERS.split(",")
                          if c.strip()},
-        successors=rules.build_successors(types),
+        successors=rules.build_successors(all_types),
+        predecessors=rules.build_predecessors(all_types),
         today=today.isoformat(),
     )
 

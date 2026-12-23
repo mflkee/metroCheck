@@ -97,7 +97,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="metroChek Protocol Control API",
     description="API for controlling calibration protocols of OOO metroChek",
-    version="0.10.2",
+    version="0.10.3",
     lifespan=lifespan,
 )
 
