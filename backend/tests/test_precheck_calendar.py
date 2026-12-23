@@ -54,10 +54,33 @@ async def test_unpublished_future_year_is_not_error(monkeypatch: pytest.MonkeyPa
     factory, _ = _fake_client([(404, "101")])
     monkeypatch.setattr(calendar.httpx, "AsyncClient", factory)
 
-    nonworking, failed = await calendar.load_days([date(2028, 12, 25)])
+    nonworking, failed = await calendar.load_days([date(2028, 12, 25)], today=date(2027, 12, 23))
 
     assert nonworking == {}
     assert failed == set()
+
+
+async def test_far_future_year_is_not_requested(monkeypatch: pytest.MonkeyPatch) -> None:
+    factory, calls = _fake_client([])
+    monkeypatch.setattr(calendar.httpx, "AsyncClient", factory)
+
+    nonworking, failed = await calendar.load_days([date(2028, 12, 25)], today=date(2026, 12, 23))
+
+    assert nonworking == {}
+    assert failed == set()
+    assert calls == []
+
+
+async def test_next_year_is_still_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    factory, calls = _fake_client(["1" + "0" * 30])
+    monkeypatch.setattr(calendar.httpx, "AsyncClient", factory)
+
+    nonworking, failed = await calendar.load_days(
+        [date(2027, 12, 1), date(2028, 12, 1)], today=date(2026, 12, 23))
+
+    assert failed == set()
+    assert calls == [(2027, 12)]
+    assert "2027-12-01" in nonworking
 
 
 async def test_network_error_marks_year_failed(monkeypatch: pytest.MonkeyPatch) -> None:

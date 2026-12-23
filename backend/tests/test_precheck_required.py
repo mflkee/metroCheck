@@ -44,6 +44,17 @@ def test_present_verifier_is_not_flagged():
     assert not any(issue.column == "Поверитель" for issue in issues)
 
 
+def test_mvp_profile_checks_environment_parameters():
+    row = make_row(temperature="", pressure="", humidity="")
+    issues = rules.run([row], rules.Context(profile="mvp"))
+    missing = {
+        issue.column
+        for issue in issues
+        if issue.rule == "обязательное поле" and issue.level == rules.ERROR
+    }
+    assert {"Температура", "Давление", "Влажность"} <= missing
+
+
 def test_loader_maps_fio_poveritelya_header():
     wb = Workbook()
     ws = wb.active

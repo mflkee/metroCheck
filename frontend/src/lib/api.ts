@@ -294,26 +294,51 @@ export interface PrecheckFileInfo {
   warnings: number
 }
 
+export interface PrecheckIssue {
+  row: number
+  file: string
+  column: string
+  level: string
+  rule: string
+  message: string
+  hint: string
+  ot: string
+  mi_number: string
+}
+
+export interface PrecheckReferenceInfo {
+  requested: number
+  loaded: number
+  missing: number
+  refreshed: number
+  not_found_ots: string[]
+  error_ots: string[]
+  skipped_missing: string[]
+}
+
+export interface PrecheckCalendarInfo {
+  checked: boolean
+  nonworking_dates: number
+  failed_years: number[]
+}
+
+export interface PrecheckObjectInfo {
+  name: string
+  rows: number
+  errors: number
+  warnings: number
+}
+
 export interface PrecheckRunResult {
   run_id: number
   profile: string
   files: PrecheckFileInfo[]
   skipped: string[]
   totals: { rows: number; errors: number; warnings: number }
-  reference?: {
-    requested: number
-    loaded: number
-    missing: number
-    refreshed: number
-    not_found_ots: string[]
-    error_ots: string[]
-    skipped_missing: string[]
-  }
-  calendar?: {
-    checked: boolean
-    nonworking_dates: number
-    failed_years: number[]
-  }
+  reference?: PrecheckReferenceInfo
+  calendar?: PrecheckCalendarInfo
+  issues?: PrecheckIssue[]
+  objects?: PrecheckObjectInfo[]
   report_url: string
 }
 
@@ -325,6 +350,23 @@ export interface PrecheckRunItem {
   rows: number
   errors: number
   warnings: number
+  files: PrecheckFileInfo[]
+  has_details: boolean
+  report_available: boolean
+}
+
+export interface PrecheckRunDetail extends PrecheckRunItem {
+  skipped: string[]
+  issues: PrecheckIssue[]
+  reference?: PrecheckReferenceInfo | null
+  calendar?: PrecheckCalendarInfo | null
+  objects: PrecheckObjectInfo[]
+}
+
+export interface PrecheckRunUser {
+  user: string | null
+  count: number
+  last_at: string
 }
 
 export interface PrecheckReference {
@@ -359,8 +401,18 @@ export async function runPrecheck(
   return (await res.json()) as PrecheckRunResult
 }
 
-export function getPrecheckRuns(limit = 10): Promise<PrecheckRunItem[]> {
-  return api<PrecheckRunItem[]>(`/v1/precheck/runs?limit=${limit}`)
+export function getPrecheckRuns(limit = 50, user?: string | null): Promise<PrecheckRunItem[]> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (user) params.set("user", user)
+  return api<PrecheckRunItem[]>(`/v1/precheck/runs?${params.toString()}`)
+}
+
+export function getPrecheckRunUsers(): Promise<PrecheckRunUser[]> {
+  return api<PrecheckRunUser[]>("/v1/precheck/runs/users")
+}
+
+export function getPrecheckRun(runId: number): Promise<PrecheckRunDetail> {
+  return api<PrecheckRunDetail>(`/v1/precheck/runs/${runId}`)
 }
 
 export function getPrecheckReference(): Promise<PrecheckReference> {

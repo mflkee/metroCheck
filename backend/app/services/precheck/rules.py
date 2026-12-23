@@ -1,7 +1,8 @@
 """Правила проверки пачки перед загрузкой в АРШИН.
 
 Правило — функция(record, ctx) -> list[Issue]. Набор расширяется добавлением функции
-в RULES; профиль `mvp` содержит только требования ТЗ (МПИ и корректность ОТ).
+в RULES; профиль `mvp` содержит базовые проверки: обязательные поля (включая
+условия среды и поверителя), МПИ, ОТ, методика, календарь и сверка с АРШИН.
 """
 
 from __future__ import annotations
@@ -901,8 +902,8 @@ RULES = [rule_required, rule_means, rule_ot, rule_mpi, rule_reverify, rule_metho
 PROFILES: dict[str, tuple] = {
     # Методика добавлена в базовый профиль: смена редакции в описании типа — тот самый
     # случай, когда старая методика уходит в АРШИН без предупреждения.
-    "mvp": (rule_means, rule_ot, rule_mpi, rule_method, rule_reverify, rule_published,
-            rule_arshin_existing, rule_holiday),
+    "mvp": (rule_required, rule_means, rule_ot, rule_mpi, rule_method, rule_reverify,
+            rule_published, rule_arshin_existing, rule_holiday),
     "full": tuple(RULES),
 }
 

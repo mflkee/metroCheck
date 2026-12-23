@@ -55,7 +55,7 @@ async def _month_data(year: int, month: int) -> tuple[str | None, bool]:
             async with httpx.AsyncClient(timeout=_TIMEOUT, headers=_HEADERS) as client:
                 response = await client.get(_URL, params={"year": year, "month": month})
             raw = response.text.strip()
-            if response.status_code == 404 and raw == _NO_DATA:
+            if response.status_code in (200, 404) and raw == _NO_DATA:
                 failed = False
             else:
                 response.raise_for_status()
@@ -78,8 +78,22 @@ def _label(day: date) -> str:
     return "праздничный/нерабочий день"
 
 
-async def load_days(dates: list[date]) -> tuple[dict[str, str], set[int]]:
-    """Вернуть (iso-дата → описание нерабочего дня, годы без календаря)."""
+async def load_days(
+    dates: list[date], today: date | None = None,
+) -> tuple[dict[str, str], set[int]]:
+    """Вернуть (iso-дата → описание нерабочего дня, годы без календаря).
+
+    Проверяем только даты не позже следующего года относительно текущей даты:
+    производственный календарь на более дальние годы ещё не публикуется, и
+    запрашивать его (а тем более предупреждать об отсутствии) нет смысла.
+    """
+    if today is None:
+        from app.utils import msk_now
+        today = msk_now().date()
+    horizon = today.year + 1
+    dates = [d for d in dates if d.year <= horizon]
+    if not dates:
+        return {}, set()
     wanted = {(d.year, d.month) for d in dates}
     failed_years: set[int] = set()
     for year, month in sorted(wanted):

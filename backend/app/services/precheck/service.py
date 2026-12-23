@@ -65,6 +65,27 @@ def _object_stats(parsed: list[ParsedFile], issues: list[rules.Issue]) -> list[d
     return sorted(stats.values(), key=lambda s: (-s["errors"], -s["warnings"], s["name"]))
 
 
+def _serialize_issues(
+    issues: list[rules.Issue], records: dict[tuple[str, int], dict],
+) -> list[dict]:
+    """Замечания в виде, пригодном для JSONB и экрана истории проверок."""
+    out: list[dict] = []
+    for issue in issues:
+        rec = records.get((issue.file, issue.row)) or {}
+        out.append({
+            "row": issue.row,
+            "file": issue.file,
+            "column": issue.column,
+            "level": issue.level,
+            "rule": issue.rule,
+            "message": issue.message,
+            "hint": issue.hint,
+            "ot": str(rec.get("ot") or ""),
+            "mi_number": str(rec.get("mi_number") or rec.get("inventory_number") or ""),
+        })
+    return out
+
+
 def _reports_dir() -> str:
     """Каталог отчётов (volume /reports — переживает пересоздание контейнера)."""
     path = settings.PRECHECK_REPORTS_DIR
@@ -325,6 +346,7 @@ async def run_precheck(
     if not parsed:
         raise ValueError("ни один файл не удалось прочитать: " + "; ".join(problems))
 
+    today = msk_now().date()
     ots = sorted({(r.get("ot") or "").strip() for f in parsed for r in f.records
                   if r.get("ot")})
     types, ref_stats = await ensure_types(
@@ -349,7 +371,8 @@ async def run_precheck(
                 except ValueError:
                     continue
         if check_dates:
-            nonworking_days, calendar_failed_years = await production_calendar.load_days(check_dates)
+            nonworking_days, calendar_failed_years = await production_calendar.load_days(
+                check_dates, today=today)
 
     previous, published = await _load_history(session, all_records)
     docnums = sorted({str(r.get("docnum") or "").strip() for r in all_records
@@ -381,7 +404,7 @@ async def run_precheck(
         allowed_ciphers={c.strip().upper() for c in settings.PRECHECK_CIPHERS.split(",")
                          if c.strip()},
         successors=rules.build_successors(types),
-        today=msk_now().date().isoformat(),
+        today=today.isoformat(),
     )
 
     all_issues: list[rules.Issue] = []
@@ -427,11 +450,35 @@ async def run_precheck(
     with open(report_path, "wb") as fh:
         fh.write(report)
 
+    reference_payload = {
+        "requested": len(ots),
+        "loaded": len(types),
+        "missing": ref_stats.get("missing", 0),
+        "refreshed": ref_stats.get("refreshed", 0),
+        "not_found_ots": ref_stats.get("not_found_ots", []),
+        "error_ots": ref_stats.get("error_ots", []),
+        "skipped_missing": ref_stats.get("skipped_missing", []),
+    }
+    calendar_payload = {
+        "checked": online,
+        "nonworking_dates": len(nonworking_days),
+        "failed_years": sorted(calendar_failed_years),
+    }
+    issues_payload = _serialize_issues(all_issues, records)
+    details = {
+        "issues": issues_payload,
+        "skipped": problems,
+        "reference": reference_payload,
+        "calendar": calendar_payload,
+        "objects": objects,
+    }
+
     calendar_warnings = len(calendar_failed_years)
     run = PrecheckRun(
         user=user,
         profile=profile,
         files=file_rows,
+        details=details,
         rows=sum(f["rows"] for f in file_rows),
         errors=sum(f["errors"] for f in file_rows),
         warnings=sum(f["warnings"] for f in file_rows) + calendar_warnings,
@@ -451,19 +498,9 @@ async def run_precheck(
             "errors": run.errors,
             "warnings": run.warnings,
         },
-        "reference": {
-            "requested": len(ots),
-            "loaded": len(types),
-            "missing": ref_stats.get("missing", 0),
-            "refreshed": ref_stats.get("refreshed", 0),
-            "not_found_ots": ref_stats.get("not_found_ots", []),
-            "error_ots": ref_stats.get("error_ots", []),
-            "skipped_missing": ref_stats.get("skipped_missing", []),
-        },
-        "calendar": {
-            "checked": online,
-            "nonworking_dates": len(nonworking_days),
-            "failed_years": sorted(calendar_failed_years),
-        },
+        "reference": reference_payload,
+        "calendar": calendar_payload,
+        "issues": issues_payload,
+        "objects": objects,
         "report_url": f"/api/v1/precheck/runs/{run.id}/report",
     }

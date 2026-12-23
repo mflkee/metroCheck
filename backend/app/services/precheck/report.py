@@ -296,7 +296,7 @@ def build_report(
 
     _span(ws, 2, 1, COLUMNS,
           f"Сформировано: {stamp}  ·  metroCheck  ·  профиль: "
-          f"{'МПИ, ОТ, методика' if profile == 'mvp' else 'полный'}",
+          f"{'обязательные поля, МПИ, ОТ, методика' if profile == 'mvp' else 'полный'}",
           font=MUTED, align=Alignment(horizontal="right", vertical="center"))
     ws.row_dimensions[2].height = 18
     ws.row_dimensions[3].height = 8

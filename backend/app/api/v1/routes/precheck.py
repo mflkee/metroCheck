@@ -35,12 +35,51 @@ class RunTotals(BaseModel):
     warnings: int
 
 
+class RunIssue(BaseModel):
+    row: int
+    file: str = ""
+    column: str = ""
+    level: str
+    rule: str
+    message: str
+    hint: str = ""
+    ot: str = ""
+    mi_number: str = ""
+
+
+class RunReferenceInfo(BaseModel):
+    requested: int = 0
+    loaded: int = 0
+    missing: int = 0
+    refreshed: int = 0
+    not_found_ots: list[str] = []
+    error_ots: list[str] = []
+    skipped_missing: list[str] = []
+
+
+class RunCalendarInfo(BaseModel):
+    checked: bool = False
+    nonworking_dates: int = 0
+    failed_years: list[int] = []
+
+
+class RunObjectInfo(BaseModel):
+    name: str
+    rows: int
+    errors: int
+    warnings: int
+
+
 class RunResponse(BaseModel):
     run_id: int
     profile: str
     files: list[RunFileInfo]
     skipped: list[str] = []
     totals: RunTotals
+    reference: RunReferenceInfo | None = None
+    calendar: RunCalendarInfo | None = None
+    issues: list[RunIssue] = []
+    objects: list[RunObjectInfo] = []
     report_url: str
 
 
@@ -52,6 +91,23 @@ class RunHistoryItem(BaseModel):
     rows: int
     errors: int
     warnings: int
+    files: list[RunFileInfo] = []
+    has_details: bool = False
+    report_available: bool = False
+
+
+class RunDetailResponse(RunHistoryItem):
+    skipped: list[str] = []
+    issues: list[RunIssue] = []
+    reference: RunReferenceInfo | None = None
+    calendar: RunCalendarInfo | None = None
+    objects: list[RunObjectInfo] = []
+
+
+class RunUserItem(BaseModel):
+    user: str | None
+    count: int
+    last_at: str
 
 
 class ReferenceStats(BaseModel):
@@ -59,6 +115,21 @@ class ReferenceStats(BaseModel):
     mpi: int
     meth: int
     mods: int = 0
+
+
+def _history_fields(run: PrecheckRun) -> dict:
+    return {
+        "id": run.id,
+        "created_at": fmt_msk(run.created_at),
+        "user": run.user,
+        "profile": run.profile,
+        "rows": run.rows,
+        "errors": run.errors,
+        "warnings": run.warnings,
+        "files": run.files or [],
+        "has_details": bool(run.details),
+        "report_available": bool(run.report_path and os.path.exists(run.report_path)),
+    }
 
 
 @router.post("/run", response_model=RunResponse)
@@ -88,26 +159,67 @@ async def run_check(
 
 @router.get("/runs", response_model=list[RunHistoryItem])
 async def list_runs(
-    limit: int = 20,
+    limit: int = 50,
+    offset: int = 0,
+    user: str | None = None,
     db: AsyncSession = Depends(get_db),
-    user: dict = Depends(get_current_user),  # noqa: ARG001
+    current_user: dict = Depends(get_current_user),  # noqa: ARG001
 ) -> list[RunHistoryItem]:
-    """Последние проверки (файлы не храним — только статистику)."""
+    """История проверок с фильтром по пользователю (кто запустил)."""
+    stmt = select(PrecheckRun)
+    if user == "__none__":
+        stmt = stmt.where(PrecheckRun.user.is_(None))
+    elif user:
+        stmt = stmt.where(PrecheckRun.user == user)
+    stmt = (
+        stmt.order_by(PrecheckRun.created_at.desc(), PrecheckRun.id.desc())
+        .offset(max(offset, 0))
+        .limit(min(max(limit, 1), 200))
+    )
+    rows = (await db.execute(stmt)).scalars()
+    return [RunHistoryItem(**_history_fields(r)) for r in rows]
+
+
+@router.get("/runs/users", response_model=list[RunUserItem])
+async def list_run_users(
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),  # noqa: ARG001
+) -> list[RunUserItem]:
+    """Список пользователей, запускавших проверки, для фильтра истории."""
     rows = (await db.execute(
-        select(PrecheckRun).order_by(PrecheckRun.created_at.desc()).limit(min(limit, 100))
-    )).scalars()
-    return [
-        RunHistoryItem(
-            id=r.id,
-            created_at=fmt_msk(r.created_at),
-            user=r.user,
-            profile=r.profile,
-            rows=r.rows,
-            errors=r.errors,
-            warnings=r.warnings,
+        select(
+            PrecheckRun.user,
+            func.count(PrecheckRun.id),
+            func.max(PrecheckRun.created_at),
         )
-        for r in rows
+        .group_by(PrecheckRun.user)
+        .order_by(func.max(PrecheckRun.created_at).desc())
+    )).all()
+    return [
+        RunUserItem(user=user, count=int(count), last_at=fmt_msk(last_at))
+        for user, count, last_at in rows
     ]
+
+
+@router.get("/runs/{run_id}", response_model=RunDetailResponse)
+async def get_run(
+    run_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: dict = Depends(get_current_user),  # noqa: ARG001
+) -> RunDetailResponse:
+    """Детали проверки: файлы, замечания, справочник и календарь."""
+    run = await db.get(PrecheckRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="проверка не найдена")
+    details = run.details or {}
+    return RunDetailResponse(
+        **_history_fields(run),
+        skipped=details.get("skipped") or [],
+        issues=details.get("issues") or [],
+        reference=details.get("reference"),
+        calendar=details.get("calendar"),
+        objects=details.get("objects") or [],
+    )
 
 
 @router.get("/runs/{run_id}/report")
